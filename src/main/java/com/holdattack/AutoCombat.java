@@ -96,8 +96,8 @@ public final class AutoCombat {
     }
 
     /**
-     * Soft stop: clears combat lock and smoothly rotates head back to the FreeLook camera
-     * instead of snapping on F5.
+     * Soft stop: clears combat lock and rotates head back to the FreeLook camera
+     * at the configured combatReturnSpeed.
      */
     public static void softStop(Minecraft client) {
         combatActiveThisTick = false;
@@ -236,7 +236,6 @@ public final class AutoCombat {
             currentAimPoint = bestAim;
             engageFreeLook(client, cfg);
         } else {
-            // No mob in range: do NOT lock head; smoothly return to camera if we were locked
             beginSmoothReturn();
         }
 
@@ -320,10 +319,10 @@ public final class AutoCombat {
             return;
         }
 
-        // Case 2: Target gone or combat toggled off -> smoothly return head to FreeLook camera, then unlock
+        // Case 2: Target gone or combat toggled off -> return head to FreeLook camera at configured combatReturnSpeed
         if (freeLookActive && returningToCamera) {
-            double cfgSpeed = (cfg != null) ? cfg.combatAimSpeed : 200.0;
-            boolean aligned = stepSmoothReturnToCamera(client, player, cfgSpeed, dt);
+            double returnSpeed = (cfg != null) ? cfg.combatReturnSpeed : 420.0;
+            boolean aligned = stepSmoothReturnToCamera(client, player, returnSpeed, dt);
             if (freeLookActive) {
                 player.yBob = player.yBobO = player.getYRot();
                 player.xBob = player.xBobO = player.getXRot();
@@ -339,18 +338,24 @@ public final class AutoCombat {
         }
     }
 
-    private static boolean stepSmoothReturnToCamera(Minecraft client, LocalPlayer player, double cfgAimSpeed, float dt) {
-        float dYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
-        float dPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();
-        double distDeg = Math.hypot(dYaw, dPitch);
-        if (distDeg <= RETURN_ALIGN_EPSILON_DEG) {
+    private static boolean stepSmoothReturnToCamera(Minecraft client, LocalPlayer player, double returnSpeed, float dt) {
+        // Max slider value = Instant snap back to FreeLook camera
+        if (returnSpeed >= 980.0) {
             return true;
         }
 
-        // Smooth ease-out return speed (never instant-snaps even if Aim Speed is set to Instant)
-        double maxReturnSpeed = Math.min(cfgAimSpeed, 210.0);
-        double easedSpeed = Math.max(55.0, Math.min(maxReturnSpeed, distDeg * 6.0));
-        applySmoothRotationWithGcd(client, player, freeLookYaw, freeLookPitch, easedSpeed, dt, true);
+        float dYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
+        float dPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();
+        double distDeg = Math.hypot(dYaw, dPitch);
+        if (distDeg <= RETURN_ALIGN_EPSILON_DEG || distDeg <= returnSpeed * dt) {
+            return true;
+        }
+
+        // Keep full configured speed until the final 15 degrees, then gently settle
+        double effectiveSpeed = (distDeg < 15.0)
+                ? Math.max(returnSpeed * 0.45, returnSpeed * (distDeg / 15.0))
+                : returnSpeed;
+        applySmoothRotationWithGcd(client, player, freeLookYaw, freeLookPitch, effectiveSpeed, dt, true);
 
         float remYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
         float remPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();

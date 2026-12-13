@@ -396,10 +396,14 @@ public class HoldAttackScreen extends Screen {
                 val -> config.combatRange = val));
         y += step;
 
-        // Row 5: Aim Speed
-        this.addRenderableWidget(new ValueSlider(x, y, w, 20, 60.0, 720.0, 20.0, config.combatAimSpeed,
-                val -> val >= 700.0 ? "Aim Speed: Instant" : String.format(Locale.ROOT, "Aim Speed: %.0f deg/s", val),
+        // Row 5: Aim Speed + Head Return Speed (after unlocking from target)
+        this.addRenderableWidget(new ValueSlider(x, y, halfW, 20, 60.0, 720.0, 20.0, config.combatAimSpeed,
+                val -> val >= 700.0 ? "Aim: Instant" : String.format(Locale.ROOT, "Aim: %.0f°/s", val),
                 val -> config.combatAimSpeed = val));
+
+        this.addRenderableWidget(new ValueSlider(x + halfW + 4, y, w - halfW - 4, 20, 60.0, 1000.0, 20.0, config.combatReturnSpeed,
+                val -> val >= 980.0 ? "Return: Instant" : String.format(Locale.ROOT, "Return: %.0f°/s", val),
+                val -> config.combatReturnSpeed = val));
         y += step;
 
         // Row 6: FOV Cone

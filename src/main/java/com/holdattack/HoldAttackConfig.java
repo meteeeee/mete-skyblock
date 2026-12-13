@@ -64,6 +64,7 @@ public class HoldAttackConfig {
     public int combatTargetMode = 0; // 0 = Hostiles + Custom, 1 = Custom Only, 2 = All Living Mobs
     public double combatRange = 3.5;
     public double combatAimSpeed = 240.0;
+    public double combatReturnSpeed = 420.0;
     public int combatFov = 120;
     public double combatCps = 9.0;
     public List<String> customMobs = new ArrayList<>();
@@ -103,6 +104,7 @@ public class HoldAttackConfig {
 
         combatRange = clampAndStep(combatRange, 2.5, 4.5, 10.0);
         combatAimSpeed = clampStepSize(combatAimSpeed, 60.0, 720.0, 20.0);
+        combatReturnSpeed = clampStepSize(combatReturnSpeed, 60.0, 1000.0, 20.0);
         if (combatFov < 30) combatFov = 30;
         if (combatFov > 360) combatFov = 360;
         combatCps = clampAndStep(combatCps, 2.0, 16.0, 2.0);
