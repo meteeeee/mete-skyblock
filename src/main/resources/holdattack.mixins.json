@@ -5,6 +5,7 @@
   "client": [
     "CameraMixin",
     "ClientLevelMixin",
+    "KeyboardInputMixin",
     "MinecraftAccessor",
     "MinecraftClientMixin",
     "MouseHandlerMixin"
