@@ -17,19 +17,21 @@ import java.util.function.DoubleConsumer;
 import java.util.function.DoubleFunction;
 
 public class HoldAttackScreen extends Screen {
-    private static final int PANEL_WIDTH = 240;
+    private static final int PANEL_WIDTH = 276;
     private static final int PANEL_HEIGHT = 276;
-    private static int currentTab = 0; // 0 = Clicker, 1 = Miner, 2 = Filters, 3 = SkyBlock
+    private static int currentTab = 0; // 0 = Clicker, 1 = Miner, 2 = Filters, 3 = Combat, 4 = SkyBlock
 
     private enum ListenTarget {
         NONE,
         MENU,
-        MINER
+        MINER,
+        COMBAT
     }
 
     private final HoldAttackConfig config;
     private final KeyMapping menuKey;
     private final KeyMapping minerToggleKey;
+    private final KeyMapping combatToggleKey;
     private long openedAtMs;
 
     private int panelX;
@@ -39,12 +41,15 @@ public class HoldAttackScreen extends Screen {
     private ValueSlider maxCpsSlider;
     private Button menuBindBtn;
     private Button minerBindBtn;
+    private Button combatBindBtn;
 
-    public HoldAttackScreen(HoldAttackConfig config, KeyMapping menuKey, KeyMapping minerToggleKey) {
+    public HoldAttackScreen(HoldAttackConfig config, KeyMapping menuKey,
+                            KeyMapping minerToggleKey, KeyMapping combatToggleKey) {
         super(Component.literal("Lowkey Clicker & Miner"));
         this.config = config;
         this.menuKey = menuKey;
         this.minerToggleKey = minerToggleKey;
+        this.combatToggleKey = combatToggleKey;
         this.openedAtMs = System.currentTimeMillis();
     }
 
@@ -60,30 +65,36 @@ public class HoldAttackScreen extends Screen {
         panelY = (this.height - PANEL_HEIGHT) / 2;
 
         int widgetX = panelX + 14;
-        int widgetWidth = PANEL_WIDTH - 28; // 212
+        int widgetWidth = PANEL_WIDTH - 28; // 248
         int tabY = panelY + 29;
-        int tabW = 50;
+        int tabW = 46;
         int tabGap = 4;
+        int tabStartX = widgetX + 1;
 
-        this.addRenderableWidget(Button.builder(tabText("Clicker", currentTab == 0), btn -> {
+        this.addRenderableWidget(Button.builder(tabText("Click", currentTab == 0), btn -> {
             currentTab = 0;
             this.rebuildWidgets();
-        }).bounds(widgetX, tabY, tabW, 18).build());
+        }).bounds(tabStartX, tabY, tabW, 18).build());
 
         this.addRenderableWidget(Button.builder(tabText("Miner", currentTab == 1), btn -> {
             currentTab = 1;
             this.rebuildWidgets();
-        }).bounds(widgetX + (tabW + tabGap), tabY, tabW, 18).build());
+        }).bounds(tabStartX + (tabW + tabGap), tabY, tabW, 18).build());
 
-        this.addRenderableWidget(Button.builder(tabText("Filters", currentTab == 2), btn -> {
+        this.addRenderableWidget(Button.builder(tabText("Filter", currentTab == 2), btn -> {
             currentTab = 2;
             this.rebuildWidgets();
-        }).bounds(widgetX + (tabW + tabGap) * 2, tabY, tabW, 18).build());
+        }).bounds(tabStartX + (tabW + tabGap) * 2, tabY, tabW, 18).build());
 
-        this.addRenderableWidget(Button.builder(tabText("SkyBlock", currentTab == 3), btn -> {
+        this.addRenderableWidget(Button.builder(tabText("Combat", currentTab == 3), btn -> {
             currentTab = 3;
             this.rebuildWidgets();
-        }).bounds(widgetX + (tabW + tabGap) * 3, tabY, tabW, 18).build());
+        }).bounds(tabStartX + (tabW + tabGap) * 3, tabY, tabW, 18).build());
+
+        this.addRenderableWidget(Button.builder(tabText("SB", currentTab == 4), btn -> {
+            currentTab = 4;
+            this.rebuildWidgets();
+        }).bounds(tabStartX + (tabW + tabGap) * 4, tabY, tabW, 18).build());
 
         int y = panelY + 54;
         int rowStep = 24;
@@ -94,22 +105,29 @@ public class HoldAttackScreen extends Screen {
             buildMinerTab(widgetX, widgetWidth, y, rowStep);
         } else if (currentTab == 2) {
             buildFiltersTab(widgetX, widgetWidth, y, rowStep);
+        } else if (currentTab == 3) {
+            buildCombatTab(widgetX, widgetWidth, y, rowStep);
         } else {
             buildSkyBlockTab(widgetX, widgetWidth, y, rowStep);
         }
 
         int bindY = panelY + 226;
-        int halfW = (widgetWidth - 4) / 2;
+        int thirdW = (widgetWidth - 8) / 3; // 80
 
         menuBindBtn = this.addRenderableWidget(Button.builder(Component.empty(), btn -> {
             listening = (listening == ListenTarget.MENU) ? ListenTarget.NONE : ListenTarget.MENU;
             refreshBindButtons();
-        }).bounds(widgetX, bindY, halfW, 20).build());
+        }).bounds(widgetX, bindY, thirdW, 20).build());
 
         minerBindBtn = this.addRenderableWidget(Button.builder(Component.empty(), btn -> {
             listening = (listening == ListenTarget.MINER) ? ListenTarget.NONE : ListenTarget.MINER;
             refreshBindButtons();
-        }).bounds(widgetX + halfW + 4, bindY, halfW, 20).build());
+        }).bounds(widgetX + thirdW + 4, bindY, thirdW, 20).build());
+
+        combatBindBtn = this.addRenderableWidget(Button.builder(Component.empty(), btn -> {
+            listening = (listening == ListenTarget.COMBAT) ? ListenTarget.NONE : ListenTarget.COMBAT;
+            refreshBindButtons();
+        }).bounds(widgetX + (thirdW + 4) * 2, bindY, widgetWidth - (thirdW + 4) * 2, 20).build());
 
         refreshBindButtons();
     }
@@ -118,17 +136,29 @@ public class HoldAttackScreen extends Screen {
         if (menuBindBtn != null) {
             menuBindBtn.setMessage(Component.literal(
                     listening == ListenTarget.MENU
-                            ? "§e> Press key... <"
-                            : "Menu: §b" + menuKey.getTranslatedKeyMessage().getString()
+                            ? "§e> Key... <"
+                            : "Menu: §b" + shortKey(menuKey)
             ));
         }
         if (minerBindBtn != null) {
             minerBindBtn.setMessage(Component.literal(
                     listening == ListenTarget.MINER
-                            ? "§e> Press key... <"
-                            : "Miner: §b" + minerToggleKey.getTranslatedKeyMessage().getString()
+                            ? "§e> Key... <"
+                            : "Miner: §b" + shortKey(minerToggleKey)
             ));
         }
+        if (combatBindBtn != null) {
+            combatBindBtn.setMessage(Component.literal(
+                    listening == ListenTarget.COMBAT
+                            ? "§e> Key... <"
+                            : "Fight: §d" + shortKey(combatToggleKey)
+            ));
+        }
+    }
+
+    private static String shortKey(KeyMapping key) {
+        String s = key.getTranslatedKeyMessage().getString();
+        return s.length() > 7 ? s.substring(0, 7) : s;
     }
 
     private void buildClickerTab(int x, int w, int y, int step) {
@@ -189,6 +219,7 @@ public class HoldAttackScreen extends Screen {
     }
 
     private void buildMinerTab(int x, int w, int y, int step) {
+        int leftW = (w - 4) / 2;
         this.addRenderableWidget(Button.builder(toggleText("Miner", config.minerEnabled), btn -> {
             config.minerEnabled = !config.minerEnabled;
             if (!config.minerEnabled && this.minecraft != null) {
@@ -196,13 +227,13 @@ public class HoldAttackScreen extends Screen {
             }
             btn.setMessage(toggleText("Miner", config.minerEnabled));
             config.save();
-        }).bounds(x, y, 96, 20).build());
+        }).bounds(x, y, leftW, 20).build());
 
         this.addRenderableWidget(Button.builder(toggleText("Chat/AltTab", config.minerWorkInChat), btn -> {
             config.minerWorkInChat = !config.minerWorkInChat;
             btn.setMessage(toggleText("Chat/AltTab", config.minerWorkInChat));
             config.save();
-        }).bounds(x + 100, y, w - 100, 20).build());
+        }).bounds(x + leftW + 4, y, w - leftW - 4, 20).build());
         y += step;
 
         this.addRenderableWidget(Button.builder(viewModeText(), btn -> {
@@ -282,11 +313,12 @@ public class HoldAttackScreen extends Screen {
         }).bounds(x, y, w, 20).build());
         y += step;
 
+        int leftW = 104;
         this.addRenderableWidget(Button.builder(toggleText("Custom", config.filterCustom), btn -> {
             config.filterCustom = !config.filterCustom;
             btn.setMessage(toggleText("Custom", config.filterCustom));
             config.save();
-        }).bounds(x, y, 96, 20).build());
+        }).bounds(x, y, leftW, 20).build());
 
         this.addRenderableWidget(Button.builder(
                 Component.literal("§eEdit Blocks (" + config.customBlocks.size() + ") ->"),
@@ -295,7 +327,91 @@ public class HoldAttackScreen extends Screen {
                         this.minecraft.gui.setScreen(new CustomBlockPickerScreen(this, config));
                     }
                 }
-        ).bounds(x + 100, y, w - 100, 20).build());
+        ).bounds(x + leftW + 4, y, w - leftW - 4, 20).build());
+    }
+
+    private void buildCombatTab(int x, int w, int y, int step) {
+        int halfW = (w - 4) / 2;
+
+        // Row 1: Enable + Activation Mode (Toggle vs Hold LMB)
+        this.addRenderableWidget(Button.builder(toggleText("Combat", config.combatEnabled), btn -> {
+            config.combatEnabled = !config.combatEnabled;
+            if (!config.combatEnabled && this.minecraft != null) {
+                AutoCombat.resetState(this.minecraft);
+            }
+            btn.setMessage(toggleText("Combat", config.combatEnabled));
+            config.save();
+        }).bounds(x, y, halfW, 20).build());
+
+        this.addRenderableWidget(Button.builder(combatActModeText(), btn -> {
+            config.combatHoldToActivate = !config.combatHoldToActivate;
+            btn.setMessage(combatActModeText());
+            config.save();
+        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
+        y += step;
+
+        // Row 2: FreeLook + Movement Fix
+        this.addRenderableWidget(Button.builder(toggleText("FreeLook", config.combatFreeLook), btn -> {
+            config.combatFreeLook = !config.combatFreeLook;
+            if (!config.combatFreeLook && this.minecraft != null) {
+                AutoCombat.resetState(this.minecraft);
+            }
+            btn.setMessage(toggleText("FreeLook", config.combatFreeLook));
+            config.save();
+        }).bounds(x, y, halfW, 20).build());
+
+        this.addRenderableWidget(Button.builder(toggleText("MoveFix", config.combatMovementFix), btn -> {
+            config.combatMovementFix = !config.combatMovementFix;
+            btn.setMessage(toggleText("MoveFix", config.combatMovementFix));
+            config.save();
+        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
+        y += step;
+
+        // Row 3: Target Filter Mode + Line of Sight
+        this.addRenderableWidget(Button.builder(combatTargetModeText(), btn -> {
+            config.combatTargetMode = (config.combatTargetMode + 1) % 3;
+            btn.setMessage(combatTargetModeText());
+            config.save();
+        }).bounds(x, y, halfW + 24, 20).build());
+
+        this.addRenderableWidget(Button.builder(toggleText("LOS", config.combatRequireLos), btn -> {
+            config.combatRequireLos = !config.combatRequireLos;
+            btn.setMessage(toggleText("LOS", config.combatRequireLos));
+            config.save();
+        }).bounds(x + halfW + 28, y, w - halfW - 28, 20).build());
+        y += step;
+
+        // Row 4: Reach
+        this.addRenderableWidget(new ValueSlider(x, y, w, 20, 2.5, 4.5, 0.1, config.combatRange,
+                val -> "Reach: " + String.format(Locale.ROOT, "%.1f blocks", val),
+                val -> config.combatRange = val));
+        y += step;
+
+        // Row 5: Aim Speed
+        this.addRenderableWidget(new ValueSlider(x, y, w, 20, 60.0, 720.0, 20.0, config.combatAimSpeed,
+                val -> val >= 700.0 ? "Aim Speed: Instant" : String.format(Locale.ROOT, "Aim Speed: %.0f deg/s", val),
+                val -> config.combatAimSpeed = val));
+        y += step;
+
+        // Row 6: FOV Cone
+        this.addRenderableWidget(new ValueSlider(x, y, w, 20, 30.0, 360.0, 15.0, config.combatFov,
+                val -> String.format(Locale.ROOT, "FOV Cone: %.0f deg", val),
+                val -> config.combatFov = (int) Math.round(val)));
+        y += step;
+
+        // Row 7: CPS Slider + Mob Scanner GUI button
+        this.addRenderableWidget(new ValueSlider(x, y, halfW - 8, 20, 2.0, 16.0, 0.5, config.combatCps,
+                val -> String.format(Locale.ROOT, "CPS: %.1f", val),
+                val -> config.combatCps = val));
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("§eMob Scanner (" + config.customMobs.size() + ") ->"),
+                btn -> {
+                    if (this.minecraft != null) {
+                        this.minecraft.gui.setScreen(new MobScannerScreen(this, config));
+                    }
+                }
+        ).bounds(x + halfW - 4, y, w - halfW + 4, 20).build());
     }
 
     private void buildSkyBlockTab(int x, int w, int y, int step) {
@@ -359,12 +475,13 @@ public class HoldAttackScreen extends Screen {
         graphics.fill(panelX, panelY + 24, panelX + PANEL_WIDTH, panelY + 25, 0xFF5865F2);
         graphics.outline(panelX, panelY, PANEL_WIDTH, PANEL_HEIGHT, 0xFF32384D);
 
-        graphics.centeredText(this.font, "LOWKEY  •  CLICKER & MINER", panelX + PANEL_WIDTH / 2, panelY + 8, 0xFFFFFFFF);
+        graphics.centeredText(this.font, "LOWKEY  •  CLICKER, MINER & COMBAT", panelX + PANEL_WIDTH / 2, panelY + 8, 0xFFFFFFFF);
 
         String footer = (listening != ListenTarget.NONE)
                 ? "Press any key to bind  •  ESC to cancel"
-                : menuKey.getTranslatedKeyMessage().getString() + ": Menu  •  "
-                  + minerToggleKey.getTranslatedKeyMessage().getString() + ": Miner  •  Hold LMB: Clicker";
+                : shortKey(menuKey) + ": Menu  •  "
+                  + shortKey(minerToggleKey) + ": Miner  •  "
+                  + shortKey(combatToggleKey) + ": Combat";
         graphics.centeredText(
                 this.font,
                 footer,
@@ -401,16 +518,17 @@ public class HoldAttackScreen extends Screen {
             return true;
         }
 
-        if (listening == ListenTarget.MINER) {
+        if (listening == ListenTarget.MINER || listening == ListenTarget.COMBAT) {
             if (event.key() == InputConstants.KEY_ESCAPE) {
                 listening = ListenTarget.NONE;
                 refreshBindButtons();
                 return true;
             }
+            KeyMapping target = (listening == ListenTarget.MINER) ? minerToggleKey : combatToggleKey;
             if (event.key() == InputConstants.KEY_DELETE || event.key() == InputConstants.KEY_BACKSPACE) {
-                minerToggleKey.setKey(InputConstants.UNKNOWN);
+                target.setKey(InputConstants.UNKNOWN);
             } else {
-                minerToggleKey.setKey(InputConstants.getKey(event));
+                target.setKey(InputConstants.getKey(event));
             }
             KeyMapping.resetMapping();
             if (this.minecraft != null) {
@@ -435,7 +553,7 @@ public class HoldAttackScreen extends Screen {
     }
 
     private static Component tabText(String name, boolean active) {
-        return Component.literal(active ? "§b[ " + name + " ]" : "§7" + name);
+        return Component.literal(active ? "§b[" + name + "]" : "§7" + name);
     }
 
     private static Component toggleText(String label, boolean state) {
@@ -444,6 +562,19 @@ public class HoldAttackScreen extends Screen {
 
     private Component viewModeText() {
         return Component.literal("View: " + (config.minerFreeLook ? "§bSteady (No Spin)" : "§fMove Camera"));
+    }
+
+    private Component combatActModeText() {
+        return Component.literal("Act: " + (config.combatHoldToActivate ? "§eHold LMB" : "§bToggle"));
+    }
+
+    private Component combatTargetModeText() {
+        String mode = switch (config.combatTargetMode) {
+            case 0 -> "§cHostile+Cust";
+            case 1 -> "§eCustom Only";
+            default -> "§fAll Mobs";
+        };
+        return Component.literal("Target: " + mode);
     }
 
     private class ValueSlider extends AbstractSliderButton {

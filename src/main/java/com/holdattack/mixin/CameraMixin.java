@@ -1,5 +1,6 @@
 package com.holdattack.mixin;
 
+import com.holdattack.AutoCombat;
 import com.holdattack.AutoMiner;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -15,8 +16,13 @@ public class CameraMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getViewYRot(F)F")
     )
     private float holdattack$redirectViewYRot(Entity entity, float partialTick) {
-        if (AutoMiner.isFreeLookActive() && entity == Minecraft.getInstance().player) {
-            return AutoMiner.getFreeLookYaw();
+        if (entity == Minecraft.getInstance().player) {
+            if (AutoMiner.isFreeLookActive()) {
+                return AutoMiner.getFreeLookYaw();
+            }
+            if (AutoCombat.isFreeLookActive()) {
+                return AutoCombat.getFreeLookYaw();
+            }
         }
         return entity.getViewYRot(partialTick);
     }
@@ -26,8 +32,13 @@ public class CameraMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getViewXRot(F)F")
     )
     private float holdattack$redirectViewXRot(Entity entity, float partialTick) {
-        if (AutoMiner.isFreeLookActive() && entity == Minecraft.getInstance().player) {
-            return AutoMiner.getFreeLookPitch();
+        if (entity == Minecraft.getInstance().player) {
+            if (AutoMiner.isFreeLookActive()) {
+                return AutoMiner.getFreeLookPitch();
+            }
+            if (AutoCombat.isFreeLookActive()) {
+                return AutoCombat.getFreeLookPitch();
+            }
         }
         return entity.getViewXRot(partialTick);
     }

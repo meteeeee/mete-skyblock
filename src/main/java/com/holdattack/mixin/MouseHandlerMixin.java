@@ -1,5 +1,6 @@
 package com.holdattack.mixin;
 
+import com.holdattack.AutoCombat;
 import com.holdattack.AutoMiner;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.player.LocalPlayer;
@@ -16,6 +17,8 @@ public class MouseHandlerMixin {
     private void holdattack$redirectMouseTurn(LocalPlayer player, double yRot, double xRot) {
         if (AutoMiner.isFreeLookActive()) {
             AutoMiner.turnFreeLook(yRot, xRot);
+        } else if (AutoCombat.isFreeLookActive()) {
+            AutoCombat.turnFreeLook(yRot, xRot);
         } else {
             player.turn(yRot, xRot);
         }

@@ -26,6 +26,7 @@ public class HoldAttackClient implements ClientModInitializer {
     private static HoldAttackConfig config;
     private static KeyMapping menuKey;
     private static KeyMapping minerToggleKey;
+    private static KeyMapping combatToggleKey;
     private static long nextClickTimeMs = 0L;
     private static boolean wasAttackDown = false;
     private static boolean wasTargetingBlock = false;
@@ -48,10 +49,16 @@ public class HoldAttackClient implements ClientModInitializer {
                 KeyMapping.Category.GAMEPLAY
         ));
 
+        combatToggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.holdattack.combat_toggle",
+                InputConstants.KEY_R,
+                KeyMapping.Category.GAMEPLAY
+        ));
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (menuKey.consumeClick()) {
                 if (client.gui.screen() == null && client.gui.overlay() == null) {
-                    client.gui.setScreen(new HoldAttackScreen(config, menuKey, minerToggleKey));
+                    client.gui.setScreen(new HoldAttackScreen(config, menuKey, minerToggleKey, combatToggleKey));
                 }
             }
 
@@ -68,7 +75,21 @@ public class HoldAttackClient implements ClientModInitializer {
                 }
             }
 
+            while (combatToggleKey.consumeClick()) {
+                config.combatEnabled = !config.combatEnabled;
+                config.save();
+                if (!config.combatEnabled) {
+                    AutoCombat.resetState(client);
+                }
+                if (client.player != null) {
+                    client.player.sendOverlayMessage(
+                            Component.literal("Auto-Combat: " + (config.combatEnabled ? "§aON" : "§cOFF"))
+                    );
+                }
+            }
+
             AutoMiner.onTick(client, config);
+            AutoCombat.onTick(client, config);
             KeybindHandler.INSTANCE.onTick(client);
             AutoSequencer.INSTANCE.onTick(client);
             AutoChromanotron.INSTANCE.onTick(client);
@@ -80,10 +101,11 @@ public class HoldAttackClient implements ClientModInitializer {
 
     public static void onFrame(Minecraft client) {
         AutoMiner.onFrame(client, config);
+        AutoCombat.onFrame(client, config);
         AutoSequencer.INSTANCE.onFrame(client);
         AutoChromanotron.INSTANCE.onFrame(client);
 
-        if (AutoMiner.isActivelyMining()) {
+        if (AutoMiner.isActivelyMining() || AutoCombat.isActivelyControlling()) {
             resetClickerState();
             return;
         }

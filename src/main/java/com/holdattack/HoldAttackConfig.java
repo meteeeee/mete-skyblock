@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 public class HoldAttackConfig {
@@ -50,6 +51,22 @@ public class HoldAttackConfig {
     public boolean filterCustom = true;
     public List<String> customBlocks = new ArrayList<>();
 
+    // Auto-Combat (FreeLook Mob Targeting) settings
+    public boolean combatEnabled = false;
+    public boolean combatFreeLook = true;
+    public boolean combatMovementFix = true;
+    public boolean combatHoldToActivate = false;
+    public boolean combatRequireLos = true;
+    public boolean combatWeaponOnly = false;
+    public boolean combatRespectCooldown = false;
+    public boolean combatHud = true;
+    public int combatTargetMode = 0; // 0 = Hostiles + Custom, 1 = Custom Only, 2 = All Living Mobs
+    public double combatRange = 3.5;
+    public double combatAimSpeed = 240.0;
+    public int combatFov = 120;
+    public double combatCps = 9.0;
+    public List<String> customMobs = new ArrayList<>();
+
     private transient Set<Block> customBlockCache = new HashSet<>();
 
     public static HoldAttackConfig load() {
@@ -83,21 +100,40 @@ public class HoldAttackConfig {
         if (recentCutoff < 0) recentCutoff = 0;
         if (recentCutoff > 15) recentCutoff = 15;
 
+        combatRange = clampAndStep(combatRange, 2.5, 4.5, 10.0);
+        combatAimSpeed = clampStepSize(combatAimSpeed, 60.0, 720.0, 20.0);
+        if (combatFov < 30) combatFov = 30;
+        if (combatFov > 360) combatFov = 360;
+        combatCps = clampAndStep(combatCps, 2.0, 16.0, 2.0);
+        if (combatTargetMode < 0 || combatTargetMode > 2) combatTargetMode = 0;
+
         if (customBlocks == null) {
             customBlocks = new ArrayList<>();
         }
-        Set<String> deduped = new LinkedHashSet<>();
+        Set<String> dedupedBlocks = new LinkedHashSet<>();
         for (String raw : customBlocks) {
             if (raw == null || raw.isBlank()) {
                 continue;
             }
             Identifier id = Identifier.tryParse(raw.trim());
             if (id != null) {
-                deduped.add(id.toString());
+                dedupedBlocks.add(id.toString());
             }
         }
-        customBlocks = new ArrayList<>(deduped);
+        customBlocks = new ArrayList<>(dedupedBlocks);
         rebuildCustomBlockCache();
+
+        if (customMobs == null) {
+            customMobs = new ArrayList<>();
+        }
+        Set<String> dedupedMobs = new LinkedHashSet<>();
+        for (String raw : customMobs) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            dedupedMobs.add(raw.trim().toLowerCase(Locale.ROOT));
+        }
+        customMobs = new ArrayList<>(dedupedMobs);
     }
 
     public void rebuildCustomBlockCache() {
@@ -160,6 +196,40 @@ public class HoldAttackConfig {
         }
         if (customBlockCache != null) {
             customBlockCache.clear();
+        }
+        save();
+    }
+
+    public boolean isCustomMob(String key) {
+        if (customMobs == null || key == null) {
+            return false;
+        }
+        return customMobs.contains(key.trim().toLowerCase(Locale.ROOT));
+    }
+
+    public boolean toggleCustomMob(String key) {
+        if (key == null || key.isBlank()) {
+            return false;
+        }
+        if (customMobs == null) {
+            customMobs = new ArrayList<>();
+        }
+        String norm = key.trim().toLowerCase(Locale.ROOT);
+        if (customMobs.contains(norm)) {
+            customMobs.remove(norm);
+            save();
+            return false;
+        }
+        customMobs.add(norm);
+        save();
+        return true;
+    }
+
+    public void clearCustomMobs() {
+        if (customMobs == null) {
+            customMobs = new ArrayList<>();
+        } else {
+            customMobs.clear();
         }
         save();
     }

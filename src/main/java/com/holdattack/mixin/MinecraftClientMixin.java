@@ -1,5 +1,6 @@
 package com.holdattack.mixin;
 
+import com.holdattack.AutoCombat;
 import com.holdattack.AutoMiner;
 import com.holdattack.HoldAttackClient;
 import net.minecraft.client.Minecraft;
@@ -20,7 +21,7 @@ public class MinecraftClientMixin {
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void holdattack$clearChatMissTime(CallbackInfo ci) {
-        if (AutoMiner.shouldClearMissTime()) {
+        if (AutoMiner.shouldClearMissTime() || AutoCombat.shouldClearMissTime()) {
             ((MinecraftAccessor) this).setMissTime(0);
         }
     }
