@@ -18,12 +18,15 @@ import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 public final class AutoCombat {
+    private static final double RETURN_ALIGN_EPSILON_DEG = 0.6;
+
     private static LivingEntity currentTarget = null;
     private static String currentTargetLabel = "";
     private static Vec3 currentAimPoint = null;
     private static boolean combatActiveThisTick = false;
 
     private static boolean freeLookActive = false;
+    private static boolean returningToCamera = false;
     private static float freeLookYaw = 0.0f;
     private static float freeLookPitch = 0.0f;
     private static boolean movementFixEnabled = true;
@@ -68,27 +71,57 @@ public final class AutoCombat {
         freeLookPitch = Mth.clamp(freeLookPitch + (float) (dy * 0.15), -90.0f, 90.0f);
     }
 
-    private static void updateFreeLookState(Minecraft client, HoldAttackConfig cfg, boolean active) {
-        boolean wantFreeLook = active && cfg != null && cfg.combatFreeLook
-                && !AutoMiner.isFreeLookActive()
-                && client != null && client.player != null;
-        movementFixEnabled = cfg != null && cfg.combatMovementFix;
-
-        if (wantFreeLook && !freeLookActive) {
+    private static void engageFreeLook(Minecraft client, HoldAttackConfig cfg) {
+        if (cfg == null || !cfg.combatFreeLook || AutoMiner.isFreeLookActive()
+                || client == null || client.player == null) {
+            return;
+        }
+        movementFixEnabled = cfg.combatMovementFix;
+        if (!freeLookActive) {
             freeLookYaw = client.player.getYRot();
             freeLookPitch = client.player.getXRot();
             freeLookActive = true;
-        } else if (!wantFreeLook && freeLookActive) {
+        }
+        returningToCamera = false;
+    }
+
+    private static void beginSmoothReturn() {
+        currentTarget = null;
+        currentTargetLabel = "";
+        currentAimPoint = null;
+        nextAttackMs = 0L;
+        if (freeLookActive) {
+            returningToCamera = true;
+        }
+    }
+
+    /**
+     * Soft stop: clears combat lock and smoothly rotates head back to the FreeLook camera
+     * instead of snapping on F5.
+     */
+    public static void softStop(Minecraft client) {
+        combatActiveThisTick = false;
+        hudTickCounter = 0;
+        if (client == null || client.player == null || client.level == null
+                || client.gui.screen() != null || client.gui.overlay() != null) {
+            resetState(client);
+            return;
+        }
+        beginSmoothReturn();
+    }
+
+    /**
+     * Hard reset: used only when disconnecting, opening a blocking GUI, or disabling FreeLook itself.
+     */
+    public static void resetState(Minecraft client) {
+        if (freeLookActive) {
             freeLookActive = false;
             if (client != null && client.player != null) {
                 client.player.setYRot(freeLookYaw);
                 client.player.setXRot(freeLookPitch);
             }
         }
-    }
-
-    public static void resetState(Minecraft client) {
-        updateFreeLookState(client, null, false);
+        returningToCamera = false;
         currentTarget = null;
         currentTargetLabel = "";
         currentAimPoint = null;
@@ -98,14 +131,14 @@ public final class AutoCombat {
         pitchRemainder = 0.0;
     }
 
+    private static boolean isWorldUnavailable(Minecraft client) {
+        return client == null || client.player == null || client.level == null
+                || client.gameMode == null
+                || client.gui.screen() != null || client.gui.overlay() != null;
+    }
+
     private static boolean canRun(Minecraft client, HoldAttackConfig cfg) {
-        if (cfg == null || !cfg.combatEnabled) {
-            return false;
-        }
-        if (client.player == null || client.level == null || client.gameMode == null) {
-            return false;
-        }
-        if (client.gui.screen() != null || client.gui.overlay() != null) {
+        if (cfg == null || !cfg.combatEnabled || isWorldUnavailable(client)) {
             return false;
         }
         if (client.player.isUsingItem()) {
@@ -127,14 +160,31 @@ public final class AutoCombat {
     }
 
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
-        if (!canRun(client, cfg)) {
+        if (isWorldUnavailable(client)) {
             resetState(client);
             hudTickCounter = 0;
             return;
         }
 
+        if (cfg != null) {
+            movementFixEnabled = cfg.combatMovementFix;
+            if (!cfg.combatFreeLook && freeLookActive) {
+                resetState(client);
+            }
+        }
+
+        if (!canRun(client, cfg)) {
+            combatActiveThisTick = false;
+            hudTickCounter = 0;
+            if (AutoMiner.isFreeLookActive()) {
+                resetState(client);
+            } else {
+                beginSmoothReturn();
+            }
+            return;
+        }
+
         combatActiveThisTick = true;
-        updateFreeLookState(client, cfg, true);
 
         LocalPlayer player = client.player;
         Vec3 eyePos = player.getEyePosition();
@@ -171,7 +221,6 @@ public final class AutoCombat {
                 }
             }
 
-            // Slight hysteresis keeps lock steady on the active target until dead/out of range
             double hysteresis = isCurrent ? -1.0 : 0.0;
             double score = hysteresis + mob.distance() + angle * 0.025;
             if (score < bestScore) {
@@ -185,10 +234,10 @@ public final class AutoCombat {
             currentTarget = bestMob.entity();
             currentTargetLabel = bestMob.rawDisplayName();
             currentAimPoint = bestAim;
+            engageFreeLook(client, cfg);
         } else {
-            currentTarget = null;
-            currentTargetLabel = "";
-            currentAimPoint = null;
+            // No mob in range: do NOT lock head; smoothly return to camera if we were locked
+            beginSmoothReturn();
         }
 
         if (cfg.combatHud && ++hudTickCounter >= 10) {
@@ -205,72 +254,107 @@ public final class AutoCombat {
         float dt = (lastFrameNs == 0L) ? 0.016f : Math.min(0.1f, (nowNs - lastFrameNs) / 1_000_000_000.0f);
         lastFrameNs = nowNs;
 
-        if (!canRun(client, cfg)) {
+        if (isWorldUnavailable(client)) {
             resetState(client);
             return;
         }
 
-        updateFreeLookState(client, cfg, true);
-        LocalPlayer player = client.player;
+        if (AutoMiner.isFreeLookActive()) {
+            if (freeLookActive) {
+                resetState(client);
+            }
+            return;
+        }
 
-        // Refresh live aim point every frame so tracking stays tight on moving mobs
-        if (currentTarget != null) {
+        LocalPlayer player = client.player;
+        boolean runnable = canRun(client, cfg);
+
+        // Live validation of current target every frame
+        if (!runnable) {
+            if (currentTarget != null) {
+                beginSmoothReturn();
+            }
+        } else if (currentTarget != null) {
             if (!currentTarget.isAlive() || currentTarget.isRemoved()) {
-                currentTarget = null;
-                currentAimPoint = null;
+                beginSmoothReturn();
             } else {
                 Vec3 eye = player.getEyePosition();
                 Vec3 liveAim = computeAimPoint(eye, currentTarget.getBoundingBox());
                 if (eye.distanceTo(liveAim) > cfg.combatRange + 0.25) {
-                    currentTarget = null;
-                    currentAimPoint = null;
+                    beginSmoothReturn();
                 } else {
                     currentAimPoint = liveAim;
+                    engageFreeLook(client, cfg);
                 }
             }
         }
 
-        float desiredYaw;
-        float desiredPitch;
-
-        if (currentTarget != null && currentAimPoint != null) {
+        // Case 1: Actively tracking a target mob
+        if (runnable && currentTarget != null && currentAimPoint != null) {
             Vec3 eye = player.getEyePosition();
             double dx = currentAimPoint.x - eye.x;
             double dy = currentAimPoint.y - eye.y;
             double dz = currentAimPoint.z - eye.z;
             double horiz = Math.sqrt(dx * dx + dz * dz);
 
-            desiredYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-            desiredPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
-        } else if (freeLookActive) {
-            // Smoothly re-align player body with FreeLook camera when idle
-            desiredYaw = freeLookYaw;
-            desiredPitch = freeLookPitch;
-        } else {
+            float desiredYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            float desiredPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
+
+            applySmoothRotationWithGcd(client, player, desiredYaw, desiredPitch, cfg.combatAimSpeed, dt, false);
+
+            if (freeLookActive) {
+                player.yBob = player.yBobO = player.getYRot();
+                player.xBob = player.xBobO = player.getXRot();
+            }
+
+            ((MinecraftAccessor) client).invokePick(1.0f);
+            ((MinecraftAccessor) client).setMissTime(0);
+
+            if (client.hitResult instanceof EntityHitResult ehr
+                    && client.hitResult.getType() == HitResult.Type.ENTITY) {
+                Entity hitEntity = ehr.getEntity();
+                if (hitEntity == currentTarget) {
+                    tryAttack(client, cfg);
+                }
+            }
             return;
         }
 
-        applySmoothRotationWithGcd(client, player, desiredYaw, desiredPitch, cfg.combatAimSpeed, dt);
-
-        if (freeLookActive) {
-            player.yBob = player.yBobO = player.getYRot();
-            player.xBob = player.xBobO = player.getXRot();
-        }
-
-        if (currentTarget == null) {
-            return;
-        }
-
-        ((MinecraftAccessor) client).invokePick(1.0f);
-        ((MinecraftAccessor) client).setMissTime(0);
-
-        if (client.hitResult instanceof EntityHitResult ehr
-                && client.hitResult.getType() == HitResult.Type.ENTITY) {
-            Entity hitEntity = ehr.getEntity();
-            if (hitEntity == currentTarget) {
-                tryAttack(client, cfg);
+        // Case 2: Target gone or combat toggled off -> smoothly return head to FreeLook camera, then unlock
+        if (freeLookActive && returningToCamera) {
+            double cfgSpeed = (cfg != null) ? cfg.combatAimSpeed : 200.0;
+            boolean aligned = stepSmoothReturnToCamera(client, player, cfgSpeed, dt);
+            if (freeLookActive) {
+                player.yBob = player.yBobO = player.getYRot();
+                player.xBob = player.xBobO = player.getXRot();
+            }
+            if (aligned) {
+                player.setYRot(freeLookYaw);
+                player.setXRot(freeLookPitch);
+                freeLookActive = false;
+                returningToCamera = false;
+                yawRemainder = 0.0;
+                pitchRemainder = 0.0;
             }
         }
+    }
+
+    private static boolean stepSmoothReturnToCamera(Minecraft client, LocalPlayer player, double cfgAimSpeed, float dt) {
+        float dYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
+        float dPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();
+        double distDeg = Math.hypot(dYaw, dPitch);
+        if (distDeg <= RETURN_ALIGN_EPSILON_DEG) {
+            return true;
+        }
+
+        // Smooth ease-out return speed (never instant-snaps even if Aim Speed is set to Instant)
+        double maxReturnSpeed = Math.min(cfgAimSpeed, 210.0);
+        double easedSpeed = Math.max(55.0, Math.min(maxReturnSpeed, distDeg * 6.0));
+        applySmoothRotationWithGcd(client, player, freeLookYaw, freeLookPitch, easedSpeed, dt, true);
+
+        float remYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
+        float remPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();
+        return Math.hypot(remYaw, remPitch) <= RETURN_ALIGN_EPSILON_DEG;
     }
 
     private static void tryAttack(Minecraft client, HoldAttackConfig cfg) {
@@ -297,7 +381,8 @@ public final class AutoCombat {
             float targetYaw,
             float targetPitch,
             double speedDegPerSec,
-            float dt
+            float dt,
+            boolean neverInstant
     ) {
         float dYaw = Mth.wrapDegrees(targetYaw - player.getYRot());
         float dPitch = Mth.clamp(targetPitch, -90.0f, 90.0f) - player.getXRot();
@@ -312,7 +397,7 @@ public final class AutoCombat {
         double stepPitch;
         double maxStep = speedDegPerSec * dt;
 
-        if (distDeg <= maxStep || speedDegPerSec >= 700.0) {
+        if (distDeg <= maxStep || (!neverInstant && speedDegPerSec >= 700.0)) {
             stepYaw = dYaw;
             stepPitch = dPitch;
         } else {
@@ -345,7 +430,6 @@ public final class AutoCombat {
     }
 
     private static Vec3 computeAimPoint(Vec3 eyePos, AABB box) {
-        // Aim at closest point inside a slightly inset core of the hitbox (keeps aim reliably inside box)
         double insetX = Math.min(0.15, (box.maxX - box.minX) * 0.25);
         double insetZ = Math.min(0.15, (box.maxZ - box.minZ) * 0.25);
         double insetY = Math.min(0.20, (box.maxY - box.minY) * 0.20);

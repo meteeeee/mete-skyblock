@@ -35,6 +35,7 @@ public final class AutoMiner {
     private static final long NO_CRACK_RETRY_MS = 1200L;
     private static final long HARD_TARGET_CAP_MS = 20000L;
     private static final long STUCK_COOLDOWN_MS = 6000L;
+    private static final double RETURN_ALIGN_EPSILON_DEG = 0.6;
 
     private static BlockPos currentTarget = null;
     private static Vec3 currentAimPoint = null;
@@ -49,10 +50,16 @@ public final class AutoMiner {
     private static boolean minerActiveThisTick = false;
     private static long lastFrameNs = 0L;
     private static int hudTickCounter = 0;
+
     private static boolean freeLookActive = false;
+    private static boolean returningToCamera = false;
     private static float freeLookYaw = 0.0f;
     private static float freeLookPitch = 0.0f;
+    private static boolean movementFixEnabled = true;
     private static boolean preventUnfocusPause = false;
+
+    private static double yawRemainder = 0.0;
+    private static double pitchRemainder = 0.0;
 
     private AutoMiner() {
     }
@@ -84,6 +91,10 @@ public final class AutoMiner {
         return freeLookPitch;
     }
 
+    public static boolean shouldFixMovement() {
+        return freeLookActive && movementFixEnabled;
+    }
+
     public static boolean shouldPreventUnfocusPause() {
         return preventUnfocusPause;
     }
@@ -93,18 +104,22 @@ public final class AutoMiner {
         freeLookPitch = Mth.clamp(freeLookPitch + (float) (dy * 0.15), -90.0f, 90.0f);
     }
 
-    private static void updateFreeLookState(Minecraft client, HoldAttackConfig cfg, boolean active) {
-        boolean wantFreeLook = active && cfg != null && cfg.minerFreeLook && client != null && client.player != null;
-        if (wantFreeLook && !freeLookActive) {
+    private static void engageFreeLook(Minecraft client, HoldAttackConfig cfg) {
+        if (cfg == null || !cfg.minerFreeLook || client == null || client.player == null) {
+            return;
+        }
+        movementFixEnabled = cfg.minerMovementFix;
+        if (!freeLookActive) {
             freeLookYaw = client.player.getYRot();
             freeLookPitch = client.player.getXRot();
             freeLookActive = true;
-        } else if (!wantFreeLook && freeLookActive) {
-            freeLookActive = false;
-            if (client != null && client.player != null) {
-                client.player.setYRot(freeLookYaw);
-                client.player.setXRot(freeLookPitch);
-            }
+        }
+        returningToCamera = false;
+    }
+
+    private static void beginSmoothReturn() {
+        if (freeLookActive) {
+            returningToCamera = true;
         }
     }
 
@@ -113,7 +128,7 @@ public final class AutoMiner {
         if (s == null) {
             return false;
         }
-        return !(cfg.minerWorkInChat && s instanceof ChatScreen);
+        return !(cfg != null && cfg.minerWorkInChat && s instanceof ChatScreen);
     }
 
     public static void releaseAttack(Minecraft client) {
@@ -133,6 +148,35 @@ public final class AutoMiner {
         lastCrackStage = -1;
     }
 
+    /**
+     * Soft stop: stops mining cleanly and smoothly rotates head back to the FreeLook camera
+     * instead of snapping.
+     */
+    public static void softStop(Minecraft client) {
+        boolean wasActive = minerHoldingAttack || minerActiveThisTick || currentTarget != null;
+        releaseAttack(client);
+        if (wasActive && client != null) {
+            ((MinecraftAccessor) client).setMissTime(0);
+            if (client.gameMode != null && client.gameMode.isDestroying()) {
+                client.gameMode.stopDestroyBlock();
+            }
+        }
+        preventUnfocusPause = false;
+        minerActiveThisTick = false;
+        clearCurrentTarget();
+        hudTickCounter = 0;
+
+        if (client == null || client.player == null || client.level == null
+                || client.gui.overlay() != null) {
+            resetState(client);
+            return;
+        }
+        beginSmoothReturn();
+    }
+
+    /**
+     * Hard reset: used on world unload, blocking GUI, or disabling FreeLook itself.
+     */
     public static void resetState(Minecraft client) {
         boolean wasActive = minerHoldingAttack || minerActiveThisTick || freeLookActive || currentTarget != null;
         releaseAttack(client);
@@ -142,25 +186,49 @@ public final class AutoMiner {
                 client.gameMode.stopDestroyBlock();
             }
         }
-        updateFreeLookState(client, null, false);
+        if (freeLookActive) {
+            freeLookActive = false;
+            if (client != null && client.player != null) {
+                client.player.setYRot(freeLookYaw);
+                client.player.setXRot(freeLookPitch);
+            }
+        }
+        returningToCamera = false;
         preventUnfocusPause = false;
         minerActiveThisTick = false;
+        yawRemainder = 0.0;
+        pitchRemainder = 0.0;
         clearCurrentTarget();
     }
 
+    private static boolean isWorldUnavailable(Minecraft client, HoldAttackConfig cfg) {
+        return client == null || client.player == null || client.level == null
+                || client.gameMode == null
+                || isBlockingScreen(client, cfg) || client.gui.overlay() != null;
+    }
+
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
-        if (cfg == null || !cfg.minerEnabled || client.player == null || client.level == null
-                || client.gameMode == null || isBlockingScreen(client, cfg)
-                || client.gui.overlay() != null || client.player.isUsingItem()) {
+        if (isWorldUnavailable(client, cfg)) {
             resetState(client);
             hudTickCounter = 0;
+            return;
+        }
+
+        if (cfg != null) {
+            movementFixEnabled = cfg.minerMovementFix;
+            if (!cfg.minerFreeLook && freeLookActive) {
+                resetState(client);
+            }
+        }
+
+        if (cfg == null || !cfg.minerEnabled || client.player.isUsingItem()) {
+            softStop(client);
             return;
         }
 
         minerActiveThisTick = true;
         preventUnfocusPause = cfg.minerWorkInChat;
         ((MinecraftAccessor) client).setMissTime(0);
-        updateFreeLookState(client, cfg, true);
 
         long now = System.currentTimeMillis();
         pruneRecentCache(client.level, cfg, now);
@@ -177,8 +245,6 @@ public final class AutoMiner {
                 releaseAttack(client);
                 clearCurrentTarget();
             } else if (lastTargetBlock != null && curBlock != lastTargetBlock) {
-                // Block at the same BlockPos changed in-place (e.g. Mithril -> Titanium):
-                // reset destroying state so a fresh START_DESTROY_BLOCK is sent for the new block.
                 if (client.gameMode.isDestroying()) {
                     client.gameMode.stopDestroyBlock();
                 }
@@ -196,7 +262,6 @@ public final class AutoMiner {
                     }
                     clearCurrentTarget();
                 } else {
-                    // Slow server-mined block (e.g. Titanium/Mithril) is still present after client prediction cycle
                     wasDestroyingTarget = false;
                     startedBreakingTarget = false;
                 }
@@ -300,9 +365,13 @@ public final class AutoMiner {
             }
             currentAimPoint = bestAim;
             lastTargetBlock = bestBlock;
+            // Only engage FreeLook once an actual target block is nearby
+            engageFreeLook(client, cfg);
         } else {
             releaseAttack(client);
             clearCurrentTarget();
+            // No matching blocks nearby: do NOT lock head; smoothly return if we were locked
+            beginSmoothReturn();
         }
 
         if (cfg.minerHud && ++hudTickCounter >= 10) {
@@ -340,71 +409,148 @@ public final class AutoMiner {
         float dt = (lastFrameNs == 0L) ? 0.016f : Math.min(0.1f, (nowNs - lastFrameNs) / 1_000_000_000.0f);
         lastFrameNs = nowNs;
 
-        if (cfg == null || !cfg.minerEnabled || client.player == null || client.level == null
-                || client.gameMode == null || isBlockingScreen(client, cfg)
-                || client.gui.overlay() != null || client.player.isUsingItem()) {
+        if (isWorldUnavailable(client, cfg)) {
             resetState(client);
             return;
         }
 
-        updateFreeLookState(client, cfg, true);
+        LocalPlayer player = client.player;
+        boolean runnable = cfg != null && cfg.minerEnabled && !player.isUsingItem();
 
-        if (currentTarget == null || currentAimPoint == null) {
+        if (runnable && currentTarget != null && currentAimPoint != null) {
+            engageFreeLook(client, cfg);
+
+            Vec3 eye = player.getEyePosition();
+            double dx = currentAimPoint.x - eye.x;
+            double dy = currentAimPoint.y - eye.y;
+            double dz = currentAimPoint.z - eye.z;
+            double horiz = Math.sqrt(dx * dx + dz * dz);
+
+            float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            float targetPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
+
+            applySmoothRotationWithGcd(client, player, targetYaw, targetPitch, cfg.minerAimSpeed, dt, false);
+
+            if (freeLookActive) {
+                player.yBob = player.yBobO = player.getYRot();
+                player.xBob = player.xBobO = player.getXRot();
+            }
+            ((MinecraftAccessor) client).invokePick(1.0f);
+            ((MinecraftAccessor) client).setMissTime(0);
+
+            if (client.hitResult != null && client.hitResult.getType() == HitResult.Type.BLOCK) {
+                BlockPos hitPos = ((BlockHitResult) client.hitResult).getBlockPos();
+                boolean hitCurrent = hitPos.equals(currentTarget);
+                if (hitCurrent || matchesFilter(client.level.getBlockState(hitPos), cfg)) {
+                    if (hitCurrent && !startedBreakingTarget) {
+                        if (client.gameMode.isDestroying()) {
+                            client.gameMode.stopDestroyBlock();
+                        }
+                        ((MinecraftAccessor) client).invokeStartAttack();
+                        startedBreakingTarget = true;
+                    }
+                    client.options.keyAttack.setDown(true);
+                    minerHoldingAttack = true;
+                    if (client.gameMode.isDestroying() && hitCurrent) {
+                        wasDestroyingTarget = true;
+                    }
+                    return;
+                }
+            }
+
             releaseAttack(client);
             return;
         }
 
-        Vec3 eye = client.player.getEyePosition();
-        double dx = currentAimPoint.x - eye.x;
-        double dy = currentAimPoint.y - eye.y;
-        double dz = currentAimPoint.z - eye.z;
-        double horiz = Math.sqrt(dx * dx + dz * dz);
+        releaseAttack(client);
 
-        float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-        float targetPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
-
-        float dYaw = Mth.wrapDegrees(targetYaw - client.player.getYRot());
-        float dPitch = targetPitch - client.player.getXRot();
-        double distDeg = Math.hypot(dYaw, dPitch);
-        float maxStep = (float) (cfg.minerAimSpeed * dt);
-
-        if (distDeg <= maxStep || cfg.minerAimSpeed >= 700.0) {
-            client.player.setYRot(client.player.getYRot() + dYaw);
-            client.player.setXRot(Mth.clamp(targetPitch, -90.0f, 90.0f));
-        } else if (distDeg > 1e-4) {
-            float scale = (float) (maxStep / distDeg);
-            client.player.setYRot(client.player.getYRot() + dYaw * scale);
-            client.player.setXRot(Mth.clamp(client.player.getXRot() + dPitch * scale, -90.0f, 90.0f));
-        }
-
-        if (freeLookActive) {
-            client.player.yBob = client.player.yBobO = client.player.getYRot();
-            client.player.xBob = client.player.xBobO = client.player.getXRot();
-        }
-        ((MinecraftAccessor) client).invokePick(1.0f);
-        ((MinecraftAccessor) client).setMissTime(0);
-
-        if (client.hitResult != null && client.hitResult.getType() == HitResult.Type.BLOCK) {
-            BlockPos hitPos = ((BlockHitResult) client.hitResult).getBlockPos();
-            boolean hitCurrent = hitPos.equals(currentTarget);
-            if (hitCurrent || matchesFilter(client.level.getBlockState(hitPos), cfg)) {
-                if (hitCurrent && !startedBreakingTarget) {
-                    if (client.gameMode.isDestroying()) {
-                        client.gameMode.stopDestroyBlock();
-                    }
-                    ((MinecraftAccessor) client).invokeStartAttack();
-                    startedBreakingTarget = true;
-                }
-                client.options.keyAttack.setDown(true);
-                minerHoldingAttack = true;
-                if (client.gameMode.isDestroying() && hitCurrent) {
-                    wasDestroyingTarget = true;
-                }
-                return;
+        // Smoothly return head to FreeLook camera when no blocks remain or miner is toggled off
+        if (freeLookActive && returningToCamera) {
+            double cfgSpeed = (cfg != null) ? cfg.minerAimSpeed : 200.0;
+            boolean aligned = stepSmoothReturnToCamera(client, player, cfgSpeed, dt);
+            if (freeLookActive) {
+                player.yBob = player.yBobO = player.getYRot();
+                player.xBob = player.xBobO = player.getXRot();
+            }
+            if (aligned) {
+                player.setYRot(freeLookYaw);
+                player.setXRot(freeLookPitch);
+                freeLookActive = false;
+                returningToCamera = false;
+                yawRemainder = 0.0;
+                pitchRemainder = 0.0;
             }
         }
+    }
 
-        releaseAttack(client);
+    private static boolean stepSmoothReturnToCamera(Minecraft client, LocalPlayer player, double cfgAimSpeed, float dt) {
+        float dYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
+        float dPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();
+        double distDeg = Math.hypot(dYaw, dPitch);
+        if (distDeg <= RETURN_ALIGN_EPSILON_DEG) {
+            return true;
+        }
+
+        double maxReturnSpeed = Math.min(cfgAimSpeed, 210.0);
+        double easedSpeed = Math.max(55.0, Math.min(maxReturnSpeed, distDeg * 6.0));
+        applySmoothRotationWithGcd(client, player, freeLookYaw, freeLookPitch, easedSpeed, dt, true);
+
+        float remYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
+        float remPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();
+        return Math.hypot(remYaw, remPitch) <= RETURN_ALIGN_EPSILON_DEG;
+    }
+
+    private static void applySmoothRotationWithGcd(
+            Minecraft client,
+            LocalPlayer player,
+            float targetYaw,
+            float targetPitch,
+            double speedDegPerSec,
+            float dt,
+            boolean neverInstant
+    ) {
+        float dYaw = Mth.wrapDegrees(targetYaw - player.getYRot());
+        float dPitch = Mth.clamp(targetPitch, -90.0f, 90.0f) - player.getXRot();
+        double distDeg = Math.hypot(dYaw, dPitch);
+        if (distDeg < 1e-4) {
+            yawRemainder = 0.0;
+            pitchRemainder = 0.0;
+            return;
+        }
+
+        double stepYaw;
+        double stepPitch;
+        double maxStep = speedDegPerSec * dt;
+
+        if (distDeg <= maxStep || (!neverInstant && speedDegPerSec >= 700.0)) {
+            stepYaw = dYaw;
+            stepPitch = dPitch;
+        } else {
+            double scale = maxStep / distDeg;
+            stepYaw = dYaw * scale;
+            stepPitch = dPitch * scale;
+        }
+
+        double sens = client.options.sensitivity().get();
+        double f = sens * 0.6 + 0.2;
+        double gcd = f * f * f * 1.2;
+
+        if (gcd > 1e-6) {
+            double totalYaw = stepYaw + yawRemainder;
+            double totalPitch = stepPitch + pitchRemainder;
+
+            double qYaw = Math.round(totalYaw / gcd) * gcd;
+            double qPitch = Math.round(totalPitch / gcd) * gcd;
+
+            yawRemainder = totalYaw - qYaw;
+            pitchRemainder = totalPitch - qPitch;
+
+            stepYaw = qYaw;
+            stepPitch = qPitch;
+        }
+
+        player.setYRot(player.getYRot() + (float) stepYaw);
+        player.setXRot(Mth.clamp(player.getXRot() + (float) stepPitch, -90.0f, 90.0f));
     }
 
     private static void pruneStuckCooldown(ClientLevel level, long now) {

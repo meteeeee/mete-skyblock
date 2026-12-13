@@ -66,7 +66,7 @@ public class HoldAttackClient implements ClientModInitializer {
                 config.minerEnabled = !config.minerEnabled;
                 config.save();
                 if (!config.minerEnabled) {
-                    AutoMiner.resetState(client);
+                    AutoMiner.softStop(client);
                 }
                 if (client.player != null) {
                     client.player.sendOverlayMessage(
@@ -79,7 +79,7 @@ public class HoldAttackClient implements ClientModInitializer {
                 config.combatEnabled = !config.combatEnabled;
                 config.save();
                 if (!config.combatEnabled) {
-                    AutoCombat.resetState(client);
+                    AutoCombat.softStop(client);
                 }
                 if (client.player != null) {
                     client.player.sendOverlayMessage(

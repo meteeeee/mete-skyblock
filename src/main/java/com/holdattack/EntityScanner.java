@@ -1,5 +1,6 @@
 package com.holdattack;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -14,13 +15,27 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 public final class EntityScanner {
     private static final Pattern FORMATTING_CODES = Pattern.compile("§[0-9a-fk-orA-FK-OR]");
     private static final Pattern SKYBLOCK_LEVEL = Pattern.compile("\\[Lv\\d+\\]\\s*", Pattern.CASE_INSENSITIVE);
     private static final Pattern SKYBLOCK_HP_TAIL = Pattern.compile("\\s+[\\d.,]+[kKmMbB]?\\s*/\\s*[\\d.,]+[kKmMbB]?.*$");
+    private static final Pattern SKYBLOCK_HP_DETECT = Pattern.compile("(\\[Lv\\d+\\]|[\\d.,]+[kKmMbB]?\\s*/\\s*[\\d.,]+[kKmMbB]?|❤)", Pattern.CASE_INSENSITIVE);
     private static final Pattern TRAILING_SYMBOLS = Pattern.compile("[^\\p{Alnum}\\s'\\-]+$");
+
+    private static final Set<String> IGNORED_HOLOGRAM_LINES = Set.of(
+            "click",
+            "right click",
+            "left click",
+            "click to talk",
+            "click to open",
+            "click to view",
+            "click to trade",
+            "armor stand"
+    );
 
     public record ScannedMob(
             LivingEntity entity,
@@ -30,7 +45,8 @@ public final class EntityScanner {
             double distance,
             float health,
             float maxHealth,
-            boolean hostile
+            boolean hostile,
+            boolean playerSkinMob
     ) {
     }
 
@@ -39,13 +55,14 @@ public final class EntityScanner {
 
     /**
      * Scans nearby LivingEntity mobs around the player (used by both MobScannerScreen and AutoCombat).
-     * Resolves Hypixel SkyBlock floating ArmorStand nametags when present.
+     * Supports standard mobs AND Hypixel SkyBlock player-skin mobs (Dungeon Crypts, Shadow Assassins,
+     * Lost Adventurers, NPCs) while skipping real players and invisible Watchdog bots.
      */
     public static List<ScannedMob> scanNearby(
             ClientLevel level,
             LocalPlayer player,
             double radius,
-            boolean includePlayers
+            boolean includeRealPlayers
     ) {
         List<ScannedMob> results = new ArrayList<>();
         if (level == null || player == null) {
@@ -58,14 +75,14 @@ public final class EntityScanner {
         // Collect named armor stands once so hologram matching is fast
         List<ArmorStand> namedStands = level.getEntitiesOfClass(
                 ArmorStand.class,
-                searchBox.inflate(1.0, 2.5, 1.0),
+                searchBox.inflate(1.2, 2.8, 1.2),
                 stand -> stand.isAlive() && stand.hasCustomName()
         );
 
         List<LivingEntity> entities = level.getEntitiesOfClass(
                 LivingEntity.class,
                 searchBox,
-                e -> isCandidateEntity(e, player, includePlayers)
+                e -> isCandidateEntity(e, player, includeRealPlayers)
         );
 
         for (LivingEntity mob : entities) {
@@ -74,43 +91,89 @@ public final class EntityScanner {
             if (dist > radius) {
                 continue;
             }
-
-            String typeId = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
-            String baseName = stripFormatting(mob.getName().getString()).trim();
-            String holoName = findHologramName(mob, namedStands);
-            String displayName = (holoName != null && !holoName.isEmpty()) ? holoName : baseName;
-            String filterKey = extractFilterKey(displayName, baseName, typeId);
-
-            results.add(new ScannedMob(
-                    mob,
-                    typeId,
-                    displayName,
-                    filterKey,
-                    dist,
-                    mob.getHealth(),
-                    mob.getMaxHealth(),
-                    mob instanceof Enemy
-            ));
+            results.add(describeMob(mob, dist, namedStands));
         }
 
         results.sort(Comparator.comparingDouble(ScannedMob::distance));
         return results;
     }
 
-    public static boolean isCandidateEntity(LivingEntity e, LocalPlayer player, boolean includePlayers) {
+    /**
+     * Resolves clean SkyBlock hologram name + filter key for a single entity (e.g. Crosshair Mob button).
+     */
+    public static ScannedMob inspectSingle(ClientLevel level, LocalPlayer player, LivingEntity mob) {
+        if (level == null || player == null || mob == null) {
+            return null;
+        }
+        AABB box = mob.getBoundingBox().inflate(1.2, 2.8, 1.2);
+        List<ArmorStand> namedStands = level.getEntitiesOfClass(
+                ArmorStand.class,
+                box,
+                stand -> stand.isAlive() && stand.hasCustomName()
+        );
+        Vec3 eyePos = player.getEyePosition();
+        double dist = eyePos.distanceTo(clampToBox(eyePos, mob.getBoundingBox()));
+        return describeMob(mob, dist, namedStands);
+    }
+
+    private static ScannedMob describeMob(LivingEntity mob, double dist, List<ArmorStand> namedStands) {
+        String typeId = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
+        String baseName = stripFormatting(mob.getName().getString()).trim();
+        String holoName = findHologramName(mob, namedStands);
+        String displayName = (holoName != null && !holoName.isEmpty()) ? holoName : baseName;
+        String filterKey = extractFilterKey(displayName, baseName, typeId);
+
+        boolean playerSkinMob = mob instanceof Player;
+        boolean hasHpHolo = holoName != null && SKYBLOCK_HP_DETECT.matcher(holoName).find();
+        // Standard vanilla hostiles OR SkyBlock player-skin combat mobs that have a [Lv]/HP hologram
+        boolean hostile = (mob instanceof Enemy) || (playerSkinMob && hasHpHolo);
+
+        return new ScannedMob(
+                mob,
+                typeId,
+                displayName,
+                filterKey,
+                dist,
+                mob.getHealth(),
+                mob.getMaxHealth(),
+                hostile,
+                playerSkinMob
+        );
+    }
+
+    public static boolean isCandidateEntity(LivingEntity e, LocalPlayer player, boolean includeRealPlayers) {
         if (e == null || e == player || !e.isAlive() || e.isSpectator()) {
             return false;
         }
         if (e instanceof ArmorStand) {
             return false;
         }
-        if (!includePlayers && e instanceof Player) {
-            return false;
-        }
         if (e.getHealth() <= 0.0f) {
             return false;
         }
+        if (e instanceof Player) {
+            // Never target invisible player entities (protects against invisible anti-cheat bots)
+            if (e.isInvisible()) {
+                return false;
+            }
+            if (!includeRealPlayers && !isFakePlayerEntity(e)) {
+                return false;
+            }
+        }
         return true;
+    }
+
+    /**
+     * Distinguishes Hypixel Dungeon player-skin mobs & NPCs from real online-mode players.
+     * Real Mojang players have UUID version 4 and appear in the server's tab-list PlayerInfo map.
+     */
+    public static boolean isFakePlayerEntity(LivingEntity entity) {
+        UUID uuid = entity.getUUID();
+        if (uuid.version() != 4) {
+            return true;
+        }
+        var conn = Minecraft.getInstance().getConnection();
+        return conn != null && conn.getPlayerInfo(uuid) == null;
     }
 
     public static boolean matchesCombatFilter(ScannedMob mob, HoldAttackConfig cfg) {
@@ -176,11 +239,12 @@ public final class EntityScanner {
         }
         double mx = mob.getX();
         double mz = mob.getZ();
-        double minY = mob.getY();
-        double maxY = mob.getY() + mob.getBbHeight() + 1.85;
+        // Allow stands up to 1.5 blocks below feet (short SkyBlock mobs like Wolves/Spiders/Slimes)
+        double minY = mob.getY() - 1.5;
+        double maxY = mob.getY() + mob.getBbHeight() + 2.1;
 
-        ArmorStand best = null;
-        double bestDistSq = 0.75; // ~0.86 blocks horizontally
+        String bestText = null;
+        double bestScore = Double.POSITIVE_INFINITY;
 
         for (ArmorStand stand : namedStands) {
             double sy = stand.getY();
@@ -190,15 +254,28 @@ public final class EntityScanner {
             double dx = stand.getX() - mx;
             double dz = stand.getZ() - mz;
             double dSq = dx * dx + dz * dz;
-            if (dSq < bestDistSq) {
-                String text = stripFormatting(stand.getName().getString()).trim();
-                if (!text.isEmpty() && !text.equalsIgnoreCase("Armor Stand")) {
-                    bestDistSq = dSq;
-                    best = stand;
-                }
+            if (dSq >= 0.85) {
+                continue;
+            }
+
+            String text = stripFormatting(stand.getName().getString()).trim();
+            if (text.isEmpty()) {
+                continue;
+            }
+            String lower = text.toLowerCase(Locale.ROOT);
+            if (IGNORED_HOLOGRAM_LINES.contains(lower)) {
+                continue;
+            }
+
+            // Strongly prefer holograms containing SkyBlock [Lv]/HP tags over secondary lines
+            boolean isMobTag = SKYBLOCK_HP_DETECT.matcher(text).find();
+            double score = (isMobTag ? 0.0 : 10.0) + dSq;
+            if (score < bestScore) {
+                bestScore = score;
+                bestText = text;
             }
         }
-        return best != null ? stripFormatting(best.getName().getString()).trim() : null;
+        return bestText;
     }
 
     public static Vec3 clampToBox(Vec3 point, AABB box) {

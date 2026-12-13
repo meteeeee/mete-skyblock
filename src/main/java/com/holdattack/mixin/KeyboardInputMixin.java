@@ -1,6 +1,7 @@
 package com.holdattack.mixin;
 
 import com.holdattack.AutoCombat;
+import com.holdattack.AutoMiner;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.ClientInput;
 import net.minecraft.client.player.KeyboardInput;
@@ -18,9 +19,12 @@ public abstract class KeyboardInputMixin extends ClientInput {
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void holdattack$applyFreeLookMovementFix(CallbackInfo ci) {
-        if (!AutoCombat.shouldFixMovement()) {
+        boolean fixMiner = AutoMiner.shouldFixMovement();
+        boolean fixCombat = !fixMiner && AutoCombat.shouldFixMovement();
+        if (!fixMiner && !fixCombat) {
             return;
         }
+
         LocalPlayer player = Minecraft.getInstance().player;
         if (player == null) {
             return;
@@ -37,8 +41,10 @@ public abstract class KeyboardInputMixin extends ClientInput {
         double nx = left / len;
         double nz = forward / len;
 
+        float freeLookYaw = fixMiner ? AutoMiner.getFreeLookYaw() : AutoCombat.getFreeLookYaw();
+
         // Rotate raw camera-relative WASD vector into the player's actual aim yaw
-        double rad = Math.toRadians(AutoCombat.getFreeLookYaw() - player.getYRot());
+        double rad = Math.toRadians(freeLookYaw - player.getYRot());
         double cos = Math.cos(rad);
         double sin = Math.sin(rad);
 

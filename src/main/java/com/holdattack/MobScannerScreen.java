@@ -6,15 +6,16 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 public class MobScannerScreen extends Screen {
     private static final int PANEL_WIDTH = 320;
@@ -29,6 +30,15 @@ public class MobScannerScreen extends Screen {
             String filterKey,
             String rightInfo
     ) {
+    }
+
+    private static final class MobGroup {
+        final EntityScanner.ScannedMob closest;
+        int count = 1;
+
+        MobGroup(EntityScanner.ScannedMob closest) {
+            this.closest = closest;
+        }
     }
 
     private final Screen parent;
@@ -77,7 +87,7 @@ public class MobScannerScreen extends Screen {
 
         searchBox = new EditBox(this.font, panelX + 10, panelY + 30, 206, 18, Component.literal("Search"));
         searchBox.setMaxLength(80);
-        searchBox.setHint(Component.literal("§7Filter or type e.g. zealot, enderman..."));
+        searchBox.setHint(Component.literal("§7Filter or type e.g. crypt, zealot..."));
         searchBox.setValue(currentQuery);
         searchBox.setResponder(val -> {
             currentQuery = val;
@@ -96,18 +106,22 @@ public class MobScannerScreen extends Screen {
         this.addRenderableWidget(modeButton);
 
         addCrosshairButton = Button.builder(Component.literal("+ Crosshair Mob"), btn -> {
-            if (this.minecraft != null && this.minecraft.hitResult instanceof EntityHitResult ehr
+            if (this.minecraft != null && this.minecraft.level != null && this.minecraft.player != null
+                    && this.minecraft.hitResult instanceof EntityHitResult ehr
                     && this.minecraft.hitResult.getType() == HitResult.Type.ENTITY
                     && ehr.getEntity() instanceof LivingEntity living) {
-                String typeId = BuiltInRegistries.ENTITY_TYPE.getKey(living.getType()).toString();
-                String baseName = EntityScanner.stripFormatting(living.getName().getString());
-                String key = EntityScanner.extractFilterKey(baseName, baseName, typeId);
-                if (!config.isCustomMob(key)) {
-                    config.toggleCustomMob(key);
-                    rebuildRows();
+                EntityScanner.ScannedMob inspected = EntityScanner.inspectSingle(
+                        this.minecraft.level, this.minecraft.player, living
+                );
+                if (inspected != null) {
+                    String key = inspected.cleanFilterKey();
+                    if (!config.isCustomMob(key)) {
+                        config.toggleCustomMob(key);
+                        rebuildRows();
+                    }
+                    btn.setMessage(Component.literal("§aAdded: " + truncate(key, 12)));
+                    return;
                 }
-                btn.setMessage(Component.literal("§aAdded: " + truncate(key, 12)));
-                return;
             }
             btn.setMessage(Component.literal("§cNo mob in crosshair"));
         }).bounds(panelX + 10, panelY + 216, 126, 18).build();
@@ -168,17 +182,40 @@ public class MobScannerScreen extends Screen {
                 ));
             }
         } else {
+            // Group identical mob types/names so 8 Villagers collapse into 1 clean row: "Villager (x8)"
+            Map<String, MobGroup> grouped = new LinkedHashMap<>();
             for (EntityScanner.ScannedMob mob : lastScan) {
+                String groupId = mob.cleanFilterKey() + "|" + mob.entityTypeId();
+                MobGroup existing = grouped.get(groupId);
+                if (existing == null) {
+                    grouped.put(groupId, new MobGroup(mob));
+                } else {
+                    existing.count++;
+                }
+            }
+
+            for (MobGroup group : grouped.values()) {
+                EntityScanner.ScannedMob mob = group.closest;
                 String haystack = (mob.rawDisplayName() + " " + mob.cleanFilterKey() + " " + mob.entityTypeId())
                         .toLowerCase(Locale.ROOT);
                 if (!trimmed.isEmpty() && !haystack.contains(trimmed)) {
                     continue;
                 }
+
+                String baseTitle = cleanTitleForGroup(mob);
+                String title = (group.count > 1)
+                        ? truncate(baseTitle, 20) + " §7(x" + group.count + ")"
+                        : truncate(baseTitle, 26);
+
+                String tagPrefix = mob.playerSkinMob()
+                        ? (mob.hostile() ? "[Dungeon/Player] " : "[NPC/Player] ")
+                        : "";
+                String sub = tagPrefix + mob.entityTypeId() + " • key: " + mob.cleanFilterKey();
                 String stats = String.format(Locale.ROOT, "%.1fm  %.0f/%.0f❤",
                         mob.distance(), mob.health(), mob.maxHealth());
-                String sub = mob.entityTypeId() + "  •  key: " + mob.cleanFilterKey();
+
                 visibleRows.add(new DisplayRow(
-                        mob.rawDisplayName(),
+                        title,
                         sub,
                         mob.cleanFilterKey(),
                         stats
@@ -188,6 +225,27 @@ public class MobScannerScreen extends Screen {
 
         int maxScroll = Math.max(0, visibleRows.size() - VISIBLE_ROWS);
         scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
+    }
+
+    private static String cleanTitleForGroup(EntityScanner.ScannedMob mob) {
+        String key = mob.cleanFilterKey();
+        if (key == null || key.isEmpty()) {
+            return mob.rawDisplayName();
+        }
+        // Title-case the clean key so grouped rows show "Crypt Dreadlord" instead of live fluctuating HP text
+        StringBuilder sb = new StringBuilder(key.length());
+        boolean capNext = true;
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if (capNext && Character.isLetter(c)) {
+                sb.append(Character.toUpperCase(c));
+                capNext = false;
+            } else {
+                sb.append(c);
+                capNext = (c == ' ' || c == '-' || c == '_');
+            }
+        }
+        return sb.toString();
     }
 
     @Override
@@ -241,7 +299,7 @@ public class MobScannerScreen extends Screen {
                     graphics.text(this.font, row.rightInfo(), listX + listW - bw - iw - 12, rowY + 2, 0xFF9AA0B4);
                 }
 
-                graphics.text(this.font, truncate(row.title(), 26), listX + 6, rowY + 2, added ? 0xFF55FF55 : 0xFFFFFFFF);
+                graphics.text(this.font, row.title(), listX + 6, rowY + 2, added ? 0xFF55FF55 : 0xFFFFFFFF);
                 graphics.text(this.font, truncate(row.subtitle(), 38), listX + 6, rowY + 12, 0xFF8A90A6);
             }
         }
@@ -258,7 +316,10 @@ public class MobScannerScreen extends Screen {
             graphics.fill(trackX, listY, trackX + 5, listY + listH, 0xFF32384D);
         }
 
-        graphics.text(this.font, visibleRows.size() + " mobs", panelX + 264, panelY + 221, 0xFF9AA0B4);
+        String footerCount = showSavedOnly
+                ? visibleRows.size() + " saved"
+                : visibleRows.size() + " types";
+        graphics.text(this.font, footerCount, panelX + 262, panelY + 221, 0xFF9AA0B4);
     }
 
     @Override

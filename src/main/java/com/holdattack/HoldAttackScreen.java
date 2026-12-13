@@ -219,28 +219,37 @@ public class HoldAttackScreen extends Screen {
     }
 
     private void buildMinerTab(int x, int w, int y, int step) {
-        int leftW = (w - 4) / 2;
+        int halfW = (w - 4) / 2;
         this.addRenderableWidget(Button.builder(toggleText("Miner", config.minerEnabled), btn -> {
             config.minerEnabled = !config.minerEnabled;
             if (!config.minerEnabled && this.minecraft != null) {
-                AutoMiner.resetState(this.minecraft);
+                AutoMiner.softStop(this.minecraft);
             }
             btn.setMessage(toggleText("Miner", config.minerEnabled));
             config.save();
-        }).bounds(x, y, leftW, 20).build());
+        }).bounds(x, y, halfW, 20).build());
 
         this.addRenderableWidget(Button.builder(toggleText("Chat/AltTab", config.minerWorkInChat), btn -> {
             config.minerWorkInChat = !config.minerWorkInChat;
             btn.setMessage(toggleText("Chat/AltTab", config.minerWorkInChat));
             config.save();
-        }).bounds(x + leftW + 4, y, w - leftW - 4, 20).build());
+        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
-        this.addRenderableWidget(Button.builder(viewModeText(), btn -> {
+        this.addRenderableWidget(Button.builder(toggleText("FreeLook", config.minerFreeLook), btn -> {
             config.minerFreeLook = !config.minerFreeLook;
-            btn.setMessage(viewModeText());
+            if (!config.minerFreeLook && this.minecraft != null) {
+                AutoMiner.resetState(this.minecraft);
+            }
+            btn.setMessage(toggleText("FreeLook", config.minerFreeLook));
             config.save();
-        }).bounds(x, y, w, 20).build());
+        }).bounds(x, y, halfW, 20).build());
+
+        this.addRenderableWidget(Button.builder(toggleText("MoveFix", config.minerMovementFix), btn -> {
+            config.minerMovementFix = !config.minerMovementFix;
+            btn.setMessage(toggleText("MoveFix", config.minerMovementFix));
+            config.save();
+        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
         this.addRenderableWidget(Button.builder(toggleText("Titanium Priority", config.prioritizeTitanium), btn -> {
@@ -337,7 +346,7 @@ public class HoldAttackScreen extends Screen {
         this.addRenderableWidget(Button.builder(toggleText("Combat", config.combatEnabled), btn -> {
             config.combatEnabled = !config.combatEnabled;
             if (!config.combatEnabled && this.minecraft != null) {
-                AutoCombat.resetState(this.minecraft);
+                AutoCombat.softStop(this.minecraft);
             }
             btn.setMessage(toggleText("Combat", config.combatEnabled));
             config.save();
@@ -558,10 +567,6 @@ public class HoldAttackScreen extends Screen {
 
     private static Component toggleText(String label, boolean state) {
         return Component.literal(label + ": " + (state ? "§aON" : "§cOFF"));
-    }
-
-    private Component viewModeText() {
-        return Component.literal("View: " + (config.minerFreeLook ? "§bSteady (No Spin)" : "§fMove Camera"));
     }
 
     private Component combatActModeText() {
