@@ -359,9 +359,21 @@ public final class AutoMiner {
                     }
 
                     Block block = state.getBlock();
-                    double tierOffset = (cfg.prioritizeTitanium && isTitanium(block)) ? 0.0 : 1000.0;
-                    double hysteresis = isCurrent ? -1.5 : 0.0;
-                    double score = tierOffset + hysteresis + dist + angle * 0.04;
+                    // Strong stickiness for the block currently being mined so newly respawned
+                    // blocks don't interrupt an in-progress break (unless Titanium priority overrides).
+                    boolean isTitaniumTarget = cfg.prioritizeTitanium && isTitanium(block);
+                    boolean currentIsTitanium = currentTarget != null && lastTargetBlock != null
+                            && cfg.prioritizeTitanium && isTitanium(lastTargetBlock);
+                    double tierOffset = isTitaniumTarget ? 0.0 : 1000.0;
+                    double stickiness = 0.0;
+                    if (isCurrent) {
+                        stickiness = -25.0;
+                    } else if (wasDestroyingTarget && client.gameMode.isDestroying()
+                            && !(isTitaniumTarget && !currentIsTitanium)) {
+                        // Do not drop an active break just because a closer block popped in
+                        stickiness = 20.0;
+                    }
+                    double score = tierOffset + stickiness + dist + angle * 0.04;
 
                     if (score < bestScore) {
                         bestScore = score;
