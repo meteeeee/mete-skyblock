@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "com.metes.autoexperiments.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "AbstractContainerScreenAccessor",
+    "ScreenAccessor",
+    "AbstractContainerScreenMixin",
+    "ContainerScreenMixin",
+    "SignEditScreenAccessor",
+    "ClientPacketListenerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

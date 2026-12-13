@@ -1,0 +1,194 @@
+package com.holdattack;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+public class HoldAttackConfig {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("holdattack.json");
+
+    // AutoClicker settings
+    public boolean enabled = true;
+    public double minCps = 10.0;
+    public double maxCps = 14.0;
+    public boolean breakBlocks = true;
+    public boolean weaponOnly = false;
+    public boolean respectAttackCooldown = false;
+
+    // Auto-Miner settings
+    public boolean minerEnabled = false;
+    public boolean minerFreeLook = true;
+    public boolean minerWorkInChat = true;
+    public boolean prioritizeTitanium = true;
+    public boolean minerHud = true;
+    public double minerRange = 4.5;
+    public double minerAimSpeed = 220.0;
+    public int minerFov = 180;
+    public int recentCutoff = 5;
+
+    // Block filters
+    public boolean filterMithril = true;
+    public boolean filterTitanium = true;
+    public boolean filterGemstones = false;
+    public boolean filterGold = false;
+    public boolean filterOres = false;
+    public boolean filterStone = false;
+    public boolean filterCustom = true;
+    public List<String> customBlocks = new ArrayList<>();
+
+    private transient Set<Block> customBlockCache = new HashSet<>();
+
+    public static HoldAttackConfig load() {
+        HoldAttackConfig config = new HoldAttackConfig();
+        if (Files.exists(CONFIG_PATH)) {
+            try {
+                String json = Files.readString(CONFIG_PATH);
+                HoldAttackConfig loaded = GSON.fromJson(json, HoldAttackConfig.class);
+                if (loaded != null) {
+                    config = loaded;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        config.sanitize();
+        config.save();
+        return config;
+    }
+
+    public void sanitize() {
+        minCps = clampAndStep(minCps, 1.0, 20.0, 2.0);
+        maxCps = clampAndStep(maxCps, 1.0, 20.0, 2.0);
+        if (minCps > maxCps) {
+            maxCps = minCps;
+        }
+
+        minerRange = clampAndStep(minerRange, 2.0, 5.0, 10.0);
+        minerAimSpeed = clampStepSize(minerAimSpeed, 40.0, 720.0, 20.0);
+        if (minerFov < 30) minerFov = 30;
+        if (minerFov > 360) minerFov = 360;
+        if (recentCutoff < 0) recentCutoff = 0;
+        if (recentCutoff > 15) recentCutoff = 15;
+
+        if (customBlocks == null) {
+            customBlocks = new ArrayList<>();
+        }
+        Set<String> deduped = new LinkedHashSet<>();
+        for (String raw : customBlocks) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            Identifier id = Identifier.tryParse(raw.trim());
+            if (id != null) {
+                deduped.add(id.toString());
+            }
+        }
+        customBlocks = new ArrayList<>(deduped);
+        rebuildCustomBlockCache();
+    }
+
+    public void rebuildCustomBlockCache() {
+        if (customBlockCache == null) {
+            customBlockCache = new HashSet<>();
+        }
+        customBlockCache.clear();
+        if (customBlocks == null) {
+            return;
+        }
+        for (String raw : customBlocks) {
+            Identifier id = Identifier.tryParse(raw);
+            if (id != null) {
+                BuiltInRegistries.BLOCK.getOptional(id).ifPresent(b -> {
+                    if (!b.defaultBlockState().isAir() && b != Blocks.BEDROCK) {
+                        customBlockCache.add(b);
+                    }
+                });
+            }
+        }
+    }
+
+    public boolean hasCustomBlock(Block b) {
+        if (customBlockCache == null) {
+            rebuildCustomBlockCache();
+        }
+        return customBlockCache.contains(b);
+    }
+
+    public boolean isCustomBlockId(String id) {
+        return customBlocks != null && customBlocks.contains(id);
+    }
+
+    public boolean toggleCustomBlock(String id, Block block) {
+        if (customBlocks == null) {
+            customBlocks = new ArrayList<>();
+        }
+        if (customBlockCache == null) {
+            rebuildCustomBlockCache();
+        }
+        if (customBlocks.contains(id)) {
+            customBlocks.remove(id);
+            customBlockCache.remove(block);
+            save();
+            return false;
+        }
+        customBlocks.add(id);
+        if (!block.defaultBlockState().isAir() && block != Blocks.BEDROCK) {
+            customBlockCache.add(block);
+        }
+        save();
+        return true;
+    }
+
+    public void clearCustomBlocks() {
+        if (customBlocks == null) {
+            customBlocks = new ArrayList<>();
+        } else {
+            customBlocks.clear();
+        }
+        if (customBlockCache != null) {
+            customBlockCache.clear();
+        }
+        save();
+    }
+
+    private static double clampAndStep(double value, double min, double max, double invStep) {
+        if (Double.isNaN(value) || value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return Math.round(value * invStep) / invStep;
+    }
+
+    private static double clampStepSize(double value, double min, double max, double step) {
+        if (Double.isNaN(value) || value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return Math.round(value / step) * step;
+    }
+
+    public void save() {
+        try {
+            Files.createDirectories(CONFIG_PATH.getParent());
+            Files.writeString(CONFIG_PATH, GSON.toJson(this));
+        } catch (IOException ignored) {
+        }
+    }
+}
