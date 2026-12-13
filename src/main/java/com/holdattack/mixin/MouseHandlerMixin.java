@@ -2,6 +2,8 @@ package com.holdattack.mixin;
 
 import com.holdattack.AutoCombat;
 import com.holdattack.AutoMiner;
+import com.holdattack.MinerFailsafe;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.player.LocalPlayer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -15,6 +17,11 @@ public class MouseHandlerMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;turn(DD)V")
     )
     private void holdattack$redirectMouseTurn(LocalPlayer player, double yRot, double xRot) {
+        if (MinerFailsafe.isActive()) {
+            if (MinerFailsafe.handleManualMouseMove(Minecraft.getInstance(), yRot, xRot)) {
+                return;
+            }
+        }
         if (AutoMiner.isFreeLookActive()) {
             AutoMiner.turnFreeLook(yRot, xRot);
         } else if (AutoCombat.isFreeLookActive()) {

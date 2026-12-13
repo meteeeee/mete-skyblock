@@ -42,6 +42,17 @@ public class HoldAttackConfig {
     public int minerFov = 180;
     public int recentCutoff = 5;
 
+    // Miner Failsafe settings
+    public boolean failsafeEnabled = true;
+    public boolean failsafeAlarm = true;
+    public double failsafeVolume = 0.35;
+    public boolean failsafeLookAround = true;
+    public boolean failsafeAutoChat = true;
+    public String failsafeChatMessage = "huh";
+    public boolean failsafeDetectTeleport = true;
+    public boolean failsafeDetectRotation = true;
+    public double failsafeTpDistance = 4.0;
+
     // Block filters
     public boolean filterMithril = true;
     public boolean filterTitanium = true;
@@ -101,6 +112,17 @@ public class HoldAttackConfig {
         if (minerFov > 360) minerFov = 360;
         if (recentCutoff < 0) recentCutoff = 0;
         if (recentCutoff > 15) recentCutoff = 15;
+
+        failsafeVolume = clampAndStep(failsafeVolume, 0.0, 1.0, 20.0);
+        failsafeTpDistance = clampAndStep(failsafeTpDistance, 2.5, 10.0, 2.0);
+        if (failsafeChatMessage == null || failsafeChatMessage.isBlank()) {
+            failsafeChatMessage = "huh";
+        } else {
+            failsafeChatMessage = failsafeChatMessage.trim();
+            if (failsafeChatMessage.length() > 32) {
+                failsafeChatMessage = failsafeChatMessage.substring(0, 32);
+            }
+        }
 
         combatRange = clampAndStep(combatRange, 2.5, 4.5, 10.0);
         combatAimSpeed = clampStepSize(combatAimSpeed, 60.0, 720.0, 20.0);

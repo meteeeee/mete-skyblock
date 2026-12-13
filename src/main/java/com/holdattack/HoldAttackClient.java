@@ -31,6 +31,10 @@ public class HoldAttackClient implements ClientModInitializer {
     private static boolean wasAttackDown = false;
     private static boolean wasTargetingBlock = false;
 
+    public static HoldAttackConfig getConfig() {
+        return config;
+    }
+
     @Override
     public void onInitializeClient() {
         config = HoldAttackConfig.load();
@@ -67,6 +71,8 @@ public class HoldAttackClient implements ClientModInitializer {
                 config.save();
                 if (!config.minerEnabled) {
                     AutoMiner.softStop(client);
+                } else if (MinerFailsafe.isActive()) {
+                    MinerFailsafe.dismissByUser(client);
                 }
                 if (client.player != null) {
                     client.player.sendOverlayMessage(
@@ -88,6 +94,7 @@ public class HoldAttackClient implements ClientModInitializer {
                 }
             }
 
+            MinerFailsafe.onTick(client, config);
             AutoMiner.onTick(client, config);
             AutoCombat.onTick(client, config);
             KeybindHandler.INSTANCE.onTick(client);
@@ -100,12 +107,13 @@ public class HoldAttackClient implements ClientModInitializer {
     }
 
     public static void onFrame(Minecraft client) {
+        MinerFailsafe.onFrame(client, config);
         AutoMiner.onFrame(client, config);
         AutoCombat.onFrame(client, config);
         AutoSequencer.INSTANCE.onFrame(client);
         AutoChromanotron.INSTANCE.onFrame(client);
 
-        if (AutoMiner.isActivelyMining() || AutoCombat.isActivelyControlling()) {
+        if (MinerFailsafe.isActive() || AutoMiner.isActivelyMining() || AutoCombat.isActivelyControlling()) {
             resetClickerState();
             return;
         }

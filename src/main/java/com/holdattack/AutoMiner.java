@@ -149,6 +149,29 @@ public final class AutoMiner {
     }
 
     /**
+     * Failsafe emergency stop: stops mining & drops FreeLook IMMEDIATELY while preserving
+     * the player's current server-assigned yaw/pitch (no snap back to old FreeLook angle).
+     */
+    public static void emergencyStop(Minecraft client) {
+        boolean wasActive = minerHoldingAttack || minerActiveThisTick || freeLookActive || currentTarget != null;
+        releaseAttack(client);
+        if (wasActive && client != null) {
+            ((MinecraftAccessor) client).setMissTime(0);
+            if (client.gameMode != null && client.gameMode.isDestroying()) {
+                client.gameMode.stopDestroyBlock();
+            }
+        }
+        freeLookActive = false;
+        returningToCamera = false;
+        preventUnfocusPause = false;
+        minerActiveThisTick = false;
+        yawRemainder = 0.0;
+        pitchRemainder = 0.0;
+        hudTickCounter = 0;
+        clearCurrentTarget();
+    }
+
+    /**
      * Soft stop: stops mining cleanly and smoothly rotates head back to the FreeLook camera
      * instead of snapping.
      */
@@ -221,7 +244,7 @@ public final class AutoMiner {
             }
         }
 
-        if (cfg == null || !cfg.minerEnabled || client.player.isUsingItem()) {
+        if (cfg == null || !cfg.minerEnabled || client.player.isUsingItem() || MinerFailsafe.isActive()) {
             softStop(client);
             return;
         }
@@ -365,12 +388,10 @@ public final class AutoMiner {
             }
             currentAimPoint = bestAim;
             lastTargetBlock = bestBlock;
-            // Only engage FreeLook once an actual target block is nearby
             engageFreeLook(client, cfg);
         } else {
             releaseAttack(client);
             clearCurrentTarget();
-            // No matching blocks nearby: do NOT lock head; smoothly return if we were locked
             beginSmoothReturn();
         }
 
@@ -411,6 +432,10 @@ public final class AutoMiner {
 
         if (isWorldUnavailable(client, cfg)) {
             resetState(client);
+            return;
+        }
+
+        if (MinerFailsafe.isActive()) {
             return;
         }
 
@@ -464,7 +489,6 @@ public final class AutoMiner {
 
         releaseAttack(client);
 
-        // Smoothly return head to FreeLook camera when no blocks remain or miner is toggled off
         if (freeLookActive && returningToCamera) {
             double cfgSpeed = (cfg != null) ? cfg.minerAimSpeed : 200.0;
             boolean aligned = stepSmoothReturnToCamera(client, player, cfgSpeed, dt);

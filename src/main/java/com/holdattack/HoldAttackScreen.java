@@ -252,11 +252,20 @@ public class HoldAttackScreen extends Screen {
         }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
-        this.addRenderableWidget(Button.builder(toggleText("Titanium Priority", config.prioritizeTitanium), btn -> {
+        this.addRenderableWidget(Button.builder(toggleText("Ti Prio", config.prioritizeTitanium), btn -> {
             config.prioritizeTitanium = !config.prioritizeTitanium;
-            btn.setMessage(toggleText("Titanium Priority", config.prioritizeTitanium));
+            btn.setMessage(toggleText("Ti Prio", config.prioritizeTitanium));
             config.save();
-        }).bounds(x, y, w, 20).build());
+        }).bounds(x, y, halfW, 20).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("§eFailsafe (" + (config.failsafeEnabled ? "§aON§e" : "§cOFF§e") + ") ->"),
+                btn -> {
+                    if (this.minecraft != null) {
+                        this.minecraft.gui.setScreen(new FailsafeScreen(this, config));
+                    }
+                }
+        ).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
         this.addRenderableWidget(new ValueSlider(x, y, w, 20, 2.0, 5.0, 0.1, config.minerRange,
