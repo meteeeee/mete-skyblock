@@ -93,7 +93,7 @@ public class HoldAttackConfig {
     public double dojoAimSpeed = 360.0;
     public double dojoDisciplineCps = 9.0;
     public int dojoMasteryPingMs = 140;
-    public double dojoControlLeadTicks = 1.5;
+    public double dojoControlLeadTicks = 4.5;
     public int dojoForceTrial = 0; // 0 = Auto (Scoreboard), 1..4 = Force Test
 
     private transient Set<Block> customBlockCache = new HashSet<>();
@@ -152,7 +152,7 @@ public class HoldAttackConfig {
         dojoDisciplineCps = clampAndStep(dojoDisciplineCps, 4.0, 14.0, 2.0);
         if (dojoMasteryPingMs < 0) dojoMasteryPingMs = 0;
         if (dojoMasteryPingMs > 350) dojoMasteryPingMs = 350;
-        dojoControlLeadTicks = clampAndStep(dojoControlLeadTicks, 0.0, 4.0, 4.0);
+        dojoControlLeadTicks = clampAndStep(dojoControlLeadTicks, 0.0, 10.0, 4.0);
         if (dojoForceTrial < 0 || dojoForceTrial > 4) dojoForceTrial = 0;
 
         if (customBlocks == null) {
