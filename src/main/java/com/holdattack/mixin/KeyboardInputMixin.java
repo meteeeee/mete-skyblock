@@ -2,6 +2,7 @@ package com.holdattack.mixin;
 
 import com.holdattack.AutoCombat;
 import com.holdattack.AutoMiner;
+import com.holdattack.dojo.AutoDojo;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.ClientInput;
 import net.minecraft.client.player.KeyboardInput;
@@ -19,9 +20,31 @@ public abstract class KeyboardInputMixin extends ClientInput {
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void holdattack$applyFreeLookMovementFix(CallbackInfo ci) {
+        // 1. Swiftness Dojo movement override (only active when Dojo + Swiftness are ON and in trial)
+        if (AutoDojo.hasMovementOverride()) {
+            AutoDojo.MoveOverride ov = AutoDojo.getMoveOverride();
+            this.keyPresses = new Input(
+                    ov.forward(),
+                    ov.backward(),
+                    ov.left(),
+                    ov.right(),
+                    ov.jump(),
+                    false,
+                    ov.sprint()
+            );
+            float ovLeft = (ov.left() ? 1.0f : 0.0f) - (ov.right() ? 1.0f : 0.0f);
+            float ovForward = (ov.forward() ? 1.0f : 0.0f) - (ov.backward() ? 1.0f : 0.0f);
+            this.moveVector = (ovLeft == 0.0f && ovForward == 0.0f)
+                    ? Vec2.ZERO
+                    : new Vec2(ovLeft, ovForward).normalized();
+            return;
+        }
+
+        // 2. Discrete WASD movement fix for FreeLook (Miner / Dojo Discipline / Combat)
         boolean fixMiner = AutoMiner.shouldFixMovement();
-        boolean fixCombat = !fixMiner && AutoCombat.shouldFixMovement();
-        if (!fixMiner && !fixCombat) {
+        boolean fixDojo = !fixMiner && AutoDojo.shouldFixMovement();
+        boolean fixCombat = !fixMiner && !fixDojo && AutoCombat.shouldFixMovement();
+        if (!fixMiner && !fixDojo && !fixCombat) {
             return;
         }
 
@@ -41,7 +64,9 @@ public abstract class KeyboardInputMixin extends ClientInput {
         double nx = left / len;
         double nz = forward / len;
 
-        float freeLookYaw = fixMiner ? AutoMiner.getFreeLookYaw() : AutoCombat.getFreeLookYaw();
+        float freeLookYaw = fixMiner
+                ? AutoMiner.getFreeLookYaw()
+                : (fixDojo ? AutoDojo.getFreeLookYaw() : AutoCombat.getFreeLookYaw());
 
         // Rotate raw camera-relative WASD vector into the player's actual aim yaw
         double rad = Math.toRadians(freeLookYaw - player.getYRot());

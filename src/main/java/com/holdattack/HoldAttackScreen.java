@@ -1,5 +1,7 @@
 package com.holdattack;
 
+import com.holdattack.dojo.AutoDojo;
+import com.holdattack.dojo.DojoScreen;
 import com.metes.autoexperiments.config.Config;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -493,6 +495,26 @@ public class HoldAttackScreen extends Screen {
                     btn.setMessage(toggleText("Auto Sell", Config.INSTANCE.getAutoSellEnabled()));
                 }
         ).bounds(x, y, w, 20).build());
+        y += step;
+
+        int halfW = (w - 4) / 2;
+        this.addRenderableWidget(Button.builder(toggleText("Auto Dojo", config.dojoEnabled), btn -> {
+            config.dojoEnabled = !config.dojoEnabled;
+            if (!config.dojoEnabled && this.minecraft != null) {
+                AutoDojo.resetAll(this.minecraft);
+            }
+            btn.setMessage(toggleText("Auto Dojo", config.dojoEnabled));
+            config.save();
+        }).bounds(x, y, halfW, 20).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("§eDojo Settings ->"),
+                btn -> {
+                    if (this.minecraft != null) {
+                        this.minecraft.gui.setScreen(new DojoScreen(this, config));
+                    }
+                }
+        ).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
     }
 
     @Override

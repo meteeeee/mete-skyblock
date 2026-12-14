@@ -9,7 +9,8 @@
     "KeyboardInputMixin",
     "MinecraftAccessor",
     "MinecraftClientMixin",
-    "MouseHandlerMixin"
+    "MouseHandlerMixin",
+    "MultiPlayerGameModeAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -81,6 +81,21 @@ public class HoldAttackConfig {
     public double combatCps = 9.0;
     public List<String> customMobs = new ArrayList<>();
 
+    // Auto-Dojo settings
+    public boolean dojoEnabled = false;
+    public boolean dojoControl = true;
+    public boolean dojoMastery = true;
+    public boolean dojoDiscipline = true;
+    public boolean dojoSwiftness = false; // Beta, OFF by default
+    public boolean dojoDisciplineAutoHit = true;
+    public boolean dojoDisciplineFreeLook = true;
+    public boolean dojoHud = true;
+    public double dojoAimSpeed = 360.0;
+    public double dojoDisciplineCps = 9.0;
+    public int dojoMasteryPingMs = 140;
+    public double dojoControlLeadTicks = 1.5;
+    public int dojoForceTrial = 0; // 0 = Auto (Scoreboard), 1..4 = Force Test
+
     private transient Set<Block> customBlockCache = new HashSet<>();
 
     public static HoldAttackConfig load() {
@@ -132,6 +147,13 @@ public class HoldAttackConfig {
         if (combatFov > 360) combatFov = 360;
         combatCps = clampAndStep(combatCps, 2.0, 16.0, 2.0);
         if (combatTargetMode < 0 || combatTargetMode > 2) combatTargetMode = 0;
+
+        dojoAimSpeed = clampStepSize(dojoAimSpeed, 120.0, 720.0, 20.0);
+        dojoDisciplineCps = clampAndStep(dojoDisciplineCps, 4.0, 14.0, 2.0);
+        if (dojoMasteryPingMs < 0) dojoMasteryPingMs = 0;
+        if (dojoMasteryPingMs > 350) dojoMasteryPingMs = 350;
+        dojoControlLeadTicks = clampAndStep(dojoControlLeadTicks, 0.0, 4.0, 4.0);
+        if (dojoForceTrial < 0 || dojoForceTrial > 4) dojoForceTrial = 0;
 
         if (customBlocks == null) {
             customBlocks = new ArrayList<>();

@@ -1,5 +1,6 @@
 package com.holdattack;
 
+import com.holdattack.dojo.AutoDojo;
 import com.holdattack.mixin.MinecraftAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -144,7 +145,7 @@ public final class AutoCombat {
         if (client.player.isUsingItem()) {
             return false;
         }
-        if (AutoMiner.isActivelyMining() || AutoMiner.isFreeLookActive()) {
+        if (AutoDojo.isActive() || AutoDojo.isFreeLookActive() || AutoMiner.isActivelyMining() || AutoMiner.isFreeLookActive()) {
             return false;
         }
         if (cfg.combatHoldToActivate && !client.options.keyAttack.isDown()) {

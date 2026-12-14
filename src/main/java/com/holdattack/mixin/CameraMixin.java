@@ -2,6 +2,7 @@ package com.holdattack.mixin;
 
 import com.holdattack.AutoCombat;
 import com.holdattack.AutoMiner;
+import com.holdattack.dojo.AutoDojo;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
@@ -20,6 +21,9 @@ public class CameraMixin {
             if (AutoMiner.isFreeLookActive()) {
                 return AutoMiner.getFreeLookYaw();
             }
+            if (AutoDojo.isFreeLookActive()) {
+                return AutoDojo.getFreeLookYaw();
+            }
             if (AutoCombat.isFreeLookActive()) {
                 return AutoCombat.getFreeLookYaw();
             }
@@ -35,6 +39,9 @@ public class CameraMixin {
         if (entity == Minecraft.getInstance().player) {
             if (AutoMiner.isFreeLookActive()) {
                 return AutoMiner.getFreeLookPitch();
+            }
+            if (AutoDojo.isFreeLookActive()) {
+                return AutoDojo.getFreeLookPitch();
             }
             if (AutoCombat.isFreeLookActive()) {
                 return AutoCombat.getFreeLookPitch();

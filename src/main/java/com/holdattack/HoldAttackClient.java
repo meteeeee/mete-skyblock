@@ -1,5 +1,6 @@
 package com.holdattack;
 
+import com.holdattack.dojo.AutoDojo;
 import com.holdattack.mixin.MinecraftAccessor;
 import com.metes.autoexperiments.config.Config;
 import com.metes.autoexperiments.config.KeybindHandler;
@@ -96,6 +97,7 @@ public class HoldAttackClient implements ClientModInitializer {
 
             MinerFailsafe.onTick(client, config);
             AutoMiner.onTick(client, config);
+            AutoDojo.onTick(client, config);
             AutoCombat.onTick(client, config);
             KeybindHandler.INSTANCE.onTick(client);
             AutoSequencer.INSTANCE.onTick(client);
@@ -109,11 +111,12 @@ public class HoldAttackClient implements ClientModInitializer {
     public static void onFrame(Minecraft client) {
         MinerFailsafe.onFrame(client, config);
         AutoMiner.onFrame(client, config);
+        AutoDojo.onFrame(client, config);
         AutoCombat.onFrame(client, config);
         AutoSequencer.INSTANCE.onFrame(client);
         AutoChromanotron.INSTANCE.onFrame(client);
 
-        if (MinerFailsafe.isActive() || AutoMiner.isActivelyMining() || AutoCombat.isActivelyControlling()) {
+        if (MinerFailsafe.isActive() || AutoDojo.isActive() || AutoMiner.isActivelyMining() || AutoCombat.isActivelyControlling()) {
             resetClickerState();
             return;
         }

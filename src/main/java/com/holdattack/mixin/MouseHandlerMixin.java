@@ -3,6 +3,7 @@ package com.holdattack.mixin;
 import com.holdattack.AutoCombat;
 import com.holdattack.AutoMiner;
 import com.holdattack.MinerFailsafe;
+import com.holdattack.dojo.AutoDojo;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.player.LocalPlayer;
@@ -24,6 +25,8 @@ public class MouseHandlerMixin {
         }
         if (AutoMiner.isFreeLookActive()) {
             AutoMiner.turnFreeLook(yRot, xRot);
+        } else if (AutoDojo.isFreeLookActive()) {
+            AutoDojo.turnFreeLook(yRot, xRot);
         } else if (AutoCombat.isFreeLookActive()) {
             AutoCombat.turnFreeLook(yRot, xRot);
         } else {
