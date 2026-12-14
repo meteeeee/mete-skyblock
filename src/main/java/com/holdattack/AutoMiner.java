@@ -10,6 +10,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -39,6 +40,9 @@ public final class AutoMiner {
 
     private static BlockPos currentTarget = null;
     private static Vec3 currentAimPoint = null;
+    private static Direction currentTargetFace = Direction.UP;
+    private static boolean currentTargetOccluded = false;
+    private static boolean directMiningThroughBlock = false;
     private static Block lastTargetBlock = null;
     private static long targetLockedAtMs = 0L;
     private static long lastProgressMs = 0L;
@@ -65,7 +69,11 @@ public final class AutoMiner {
     }
 
     public static boolean isActivelyMining() {
-        return minerHoldingAttack;
+        return minerHoldingAttack || directMiningThroughBlock;
+    }
+
+    public static boolean isDirectMiningThroughBlock() {
+        return directMiningThroughBlock;
     }
 
     public static boolean shouldClearMissTime() {
@@ -141,6 +149,9 @@ public final class AutoMiner {
     private static void clearCurrentTarget() {
         currentTarget = null;
         currentAimPoint = null;
+        currentTargetFace = Direction.UP;
+        currentTargetOccluded = false;
+        directMiningThroughBlock = false;
         lastTargetBlock = null;
         wasDestroyingTarget = false;
         startedBreakingTarget = false;
@@ -317,6 +328,8 @@ public final class AutoMiner {
 
         BlockPos bestPos = null;
         Vec3 bestAim = null;
+        Direction bestFace = Direction.UP;
+        boolean bestOccluded = false;
         Block bestBlock = null;
         double bestScore = Double.POSITIVE_INFINITY;
 
@@ -338,15 +351,25 @@ public final class AutoMiner {
                     }
 
                     Vec3 center = Vec3.atCenterOf(cursor);
-                    double dist = eyePos.distanceTo(center);
+                    Direction face = closestFace(eyePos, center);
+                    Vec3 facePoint = center.add(face.getStepX() * 0.45, face.getStepY() * 0.45, face.getStepZ() * 0.45);
+                    double dist = Math.min(eyePos.distanceTo(center), eyePos.distanceTo(facePoint));
                     if (dist > range) {
                         continue;
                     }
 
                     BlockPos immutablePos = cursor.immutable();
                     Vec3 aimPoint = findVisibleAimPoint(client.level, client.player, eyePos, immutablePos, center, range);
+                    boolean occluded = false;
                     if (aimPoint == null) {
-                        continue;
+                        if (!cfg.minerThroughBlocks) {
+                            continue;
+                        }
+                        if (eyePos.distanceTo(facePoint) > range) {
+                            continue;
+                        }
+                        aimPoint = facePoint;
+                        occluded = true;
                     }
 
                     double angle = computeAngleTo(client.player, eyePos, aimPoint);
@@ -373,12 +396,15 @@ public final class AutoMiner {
                         // Do not drop an active break just because a closer block popped in
                         stickiness = 20.0;
                     }
-                    double score = tierOffset + stickiness + dist + angle * 0.04;
+                    double occludedPenalty = occluded ? 0.5 : 0.0;
+                    double score = tierOffset + stickiness + occludedPenalty + dist + angle * 0.04;
 
                     if (score < bestScore) {
                         bestScore = score;
                         bestPos = immutablePos;
                         bestAim = aimPoint;
+                        bestFace = face;
+                        bestOccluded = occluded;
                         bestBlock = block;
                     }
                 }
@@ -397,10 +423,50 @@ public final class AutoMiner {
                 startedBreakingTarget = false;
                 retriedStartAttack = false;
                 wasDestroyingTarget = false;
+                directMiningThroughBlock = false;
             }
             currentAimPoint = bestAim;
+            currentTargetFace = bestFace;
+            currentTargetOccluded = bestOccluded;
             lastTargetBlock = bestBlock;
             engageFreeLook(client, cfg);
+
+            // Drive direct through-block mining at vanilla 20 TPS tick rate when target is behind another block
+            if (cfg.minerThroughBlocks && currentAimPoint != null) {
+                boolean directHitCurrent = client.hitResult instanceof BlockHitResult bhr
+                        && client.hitResult.getType() == HitResult.Type.BLOCK
+                        && bhr.getBlockPos().equals(currentTarget);
+                if (!directHitCurrent && (currentTargetOccluded || computePlayerAimError(client.player, eyePos, currentAimPoint) <= 18.0)) {
+                    if (computePlayerAimError(client.player, eyePos, currentAimPoint) <= 18.0) {
+                        releaseAttack(client);
+                        directMiningThroughBlock = true;
+                        if (!startedBreakingTarget) {
+                            if (client.gameMode.isDestroying()) {
+                                client.gameMode.stopDestroyBlock();
+                            }
+                            client.gameMode.startDestroyBlock(currentTarget, currentTargetFace);
+                            client.player.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
+                            startedBreakingTarget = true;
+                            if (client.gameMode.isDestroying()) {
+                                wasDestroyingTarget = true;
+                            }
+                        } else {
+                            if (client.gameMode.continueDestroyBlock(currentTarget, currentTargetFace)) {
+                                client.player.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
+                            }
+                            if (client.gameMode.isDestroying()) {
+                                wasDestroyingTarget = true;
+                            }
+                        }
+                    } else {
+                        directMiningThroughBlock = false;
+                    }
+                } else if (directHitCurrent) {
+                    directMiningThroughBlock = false;
+                }
+            } else {
+                directMiningThroughBlock = false;
+            }
         } else {
             releaseAttack(client);
             clearCurrentTarget();
@@ -415,7 +481,7 @@ public final class AutoMiner {
             client.player.sendOverlayMessage(Component.literal("§bAuto-Miner §7• " + status));
         }
 
-        if (client.gui.screen() instanceof ChatScreen) {
+        if (client.gui.screen() instanceof ChatScreen && !directMiningThroughBlock) {
             ((MinecraftAccessor) client).setMissTime(0);
             ((MinecraftAccessor) client).invokePick(1.0f);
             if (minerHoldingAttack) {
@@ -478,7 +544,8 @@ public final class AutoMiner {
             if (client.hitResult != null && client.hitResult.getType() == HitResult.Type.BLOCK) {
                 BlockPos hitPos = ((BlockHitResult) client.hitResult).getBlockPos();
                 boolean hitCurrent = hitPos.equals(currentTarget);
-                if (hitCurrent || matchesFilter(client.level.getBlockState(hitPos), cfg)) {
+                if (hitCurrent || (!directMiningThroughBlock && matchesFilter(client.level.getBlockState(hitPos), cfg))) {
+                    directMiningThroughBlock = false;
                     if (hitCurrent && !startedBreakingTarget) {
                         if (client.gameMode.isDestroying()) {
                             client.gameMode.stopDestroyBlock();
@@ -495,6 +562,15 @@ public final class AutoMiner {
                 }
             }
 
+            // If target is behind another block and Thru Blocks is enabled, keep directMiningThroughBlock
+            // active (driven at 20 TPS in onTick) instead of holding LMB against the blocking wall.
+            if (cfg.minerThroughBlocks && computePlayerAimError(player, eye, currentAimPoint) <= 18.0) {
+                releaseAttack(client);
+                directMiningThroughBlock = true;
+                return;
+            }
+
+            directMiningThroughBlock = false;
             releaseAttack(client);
             return;
         }
@@ -645,6 +721,34 @@ public final class AutoMiner {
             }
         }
         return closestVisible;
+    }
+
+    private static Direction closestFace(Vec3 eyePos, Vec3 center) {
+        double dx = eyePos.x - center.x;
+        double dy = eyePos.y - center.y;
+        double dz = eyePos.z - center.z;
+        double ax = Math.abs(dx);
+        double ay = Math.abs(dy);
+        double az = Math.abs(dz);
+        if (ay >= ax && ay >= az) {
+            return dy >= 0.0 ? Direction.UP : Direction.DOWN;
+        }
+        if (ax >= az) {
+            return dx >= 0.0 ? Direction.EAST : Direction.WEST;
+        }
+        return dz >= 0.0 ? Direction.SOUTH : Direction.NORTH;
+    }
+
+    private static double computePlayerAimError(LocalPlayer player, Vec3 eyePos, Vec3 target) {
+        double dx = target.x - eyePos.x;
+        double dy = target.y - eyePos.y;
+        double dz = target.z - eyePos.z;
+        double horiz = Math.sqrt(dx * dx + dz * dz);
+        float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float targetPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
+        float dYaw = Mth.wrapDegrees(targetYaw - player.getYRot());
+        float dPitch = targetPitch - player.getXRot();
+        return Math.hypot(dYaw, dPitch);
     }
 
     private static double computeAngleTo(LocalPlayer player, Vec3 eyePos, Vec3 target) {

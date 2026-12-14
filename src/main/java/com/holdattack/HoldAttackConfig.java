@@ -34,6 +34,7 @@ public class HoldAttackConfig {
     public boolean minerEnabled = false;
     public boolean minerFreeLook = true;
     public boolean minerMovementFix = true;
+    public boolean minerThroughBlocks = true;
     public boolean minerWorkInChat = true;
     public boolean prioritizeTitanium = true;
     public boolean minerHud = true;

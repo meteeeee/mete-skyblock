@@ -11,8 +11,12 @@ import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.List;
+import java.util.Locale;
+
 /**
  * Automates buying Mithril Plate materials and placing Enchanted Diamond Block buy orders in Bazaar.
+ * Strictly waits for each expected GUI screen and button item to finish syncing before clicking.
  */
 public class BazaarAutomation {
     public static final BazaarAutomation INSTANCE = new BazaarAutomation();
@@ -41,13 +45,20 @@ public class BazaarAutomation {
         WAITING_AMOUNT_SIGN,
         CLICKING_TOP_ORDER,
         CLICKING_CONFIRM,
-        CLICKING_BACK,
-        CLICKING_BACK_2
+        CLICKING_BACK
     }
 
     private State state = State.IDLE;
     private long lastActionTime = 0L;
-    private static final long ACTION_DELAY = 220L;
+    private long stateEnteredTime = 0L;
+    private long transitionGraceUntil = 0L;
+    private int lastClickedContainerId = -1;
+    private long lastBackClickTime = 0L;
+
+    private static final long ACTION_DELAY = 260L;
+    private static final long BACK_RETRY_DELAY = 850L;
+    private static final long TRANSITION_GRACE_MS = 1800L;
+    private static final long STAGE_TIMEOUT_MS = 10000L;
 
     private boolean placingOrder = false;
     private int currentMaterialIndex = 0;
@@ -69,13 +80,16 @@ public class BazaarAutomation {
         targetQuantity = quantity;
         currentMaterialIndex = 0;
         placingOrder = false;
-
-        ItemUtils.sendChat("§e[Bazaar] Starting to buy materials for " + quantity + " Mithril Plates...");
-
-        state = State.CLICKING_SEARCH;
         currentSearchTerm = MATERIAL_SEARCH[0];
         currentAmount = quantity * MATERIAL_MULTIPLIER[0];
-        lastActionTime = System.currentTimeMillis();
+        lastClickedContainerId = -1;
+        lastBackClickTime = 0L;
+
+        ItemUtils.sendChat("§e[Bazaar] Starting to buy materials for " + quantity + " Mithril Plates...");
+        long now = System.currentTimeMillis();
+        setState(State.CLICKING_SEARCH, now);
+        lastActionTime = now;
+        transitionGraceUntil = now + TRANSITION_GRACE_MS;
     }
 
     public void startPlaceOrder(int quantity) {
@@ -91,13 +105,16 @@ public class BazaarAutomation {
 
         targetQuantity = quantity;
         placingOrder = true;
-
-        ItemUtils.sendChat("§e[Bazaar] Placing buy order for " + quantity + " Enchanted Diamond Blocks...");
-
-        state = State.CLICKING_SEARCH;
         currentSearchTerm = "amond Block";
         currentAmount = quantity;
-        lastActionTime = System.currentTimeMillis();
+        lastClickedContainerId = -1;
+        lastBackClickTime = 0L;
+
+        ItemUtils.sendChat("§e[Bazaar] Placing buy order for " + quantity + " Enchanted Diamond Blocks...");
+        long now = System.currentTimeMillis();
+        setState(State.CLICKING_SEARCH, now);
+        lastActionTime = now;
+        transitionGraceUntil = now + TRANSITION_GRACE_MS;
     }
 
     public void stop() {
@@ -110,10 +127,17 @@ public class BazaarAutomation {
     private void forceStop() {
         state = State.IDLE;
         placingOrder = false;
+        lastClickedContainerId = -1;
+        lastBackClickTime = 0L;
     }
 
     public boolean isRunning() {
         return state != State.IDLE;
+    }
+
+    private void setState(State next, long now) {
+        state = next;
+        stateEnteredTime = now;
     }
 
     public void onTick(Minecraft client) {
@@ -122,138 +146,209 @@ public class BazaarAutomation {
         }
 
         long now = System.currentTimeMillis();
+        if (now - stateEnteredTime > STAGE_TIMEOUT_MS) {
+            ItemUtils.sendChat("§c[Bazaar] Timed out waiting at " + state.name() + ". Stopping.");
+            forceStop();
+            return;
+        }
+
         if (now - lastActionTime < ACTION_DELAY) {
             return;
         }
 
         Screen currentScreen = client.gui.screen();
         if (currentScreen instanceof AbstractSignEditScreen signScreen) {
-            handleSignGui(signScreen);
+            handleSignGui(signScreen, now);
             return;
         }
 
         if ((state == State.WAITING_SIGN || state == State.WAITING_AMOUNT_SIGN)
                 && currentScreen != null
                 && !(currentScreen instanceof ContainerScreen)) {
-            if (handleCustomSearchOverlay(currentScreen)) {
+            if (handleCustomSearchOverlay(currentScreen, now)) {
                 return;
             }
         }
 
         if (!(currentScreen instanceof ContainerScreen containerScreen)) {
-            if (state != State.WAITING_SIGN && state != State.WAITING_AMOUNT_SIGN) {
+            if (state != State.WAITING_SIGN && state != State.WAITING_AMOUNT_SIGN && now > transitionGraceUntil) {
                 ItemUtils.sendChat("§c[Bazaar] GUI closed unexpectedly. Stopping.");
-                stop();
+                forceStop();
             }
             return;
         }
 
         ChestMenu menu = containerScreen.getMenu();
         String guiName = ItemUtils.getCleanScreenTitle(containerScreen);
-        processState(client, menu, guiName);
+        processState(client, menu, guiName, now);
     }
 
-    private void processState(Minecraft client, ChestMenu menu, String guiName) {
-        long now = System.currentTimeMillis();
+    private void processState(Minecraft client, ChestMenu menu, String guiName, long now) {
+        String titleLower = guiName.toLowerCase(Locale.ROOT);
+        int cid = menu.containerId;
 
         switch (state) {
             case CLICKING_SEARCH -> {
-                if (guiName.contains("Bazaar")) {
-                    ItemUtils.clickSlot(client, menu, SEARCH_SLOT);
-                    state = State.WAITING_SIGN;
-                    lastActionTime = now + 400L;
+                if (!titleLower.contains("bazaar")) {
+                    return;
+                }
+                int searchSlot = findSlotByName(menu, SEARCH_SLOT, "search");
+                if (searchSlot >= 0) {
+                    ItemUtils.clickSlot(client, menu, searchSlot);
+                    lastClickedContainerId = cid;
+                    setState(State.WAITING_SIGN, now);
+                    lastActionTime = now + 150L;
+                    transitionGraceUntil = now + TRANSITION_GRACE_MS;
                 }
             }
             case WAITING_SIGN -> {
-                // Handled when AbstractSignEditScreen opens
+                // Handled when AbstractSignEditScreen or custom search overlay opens
             }
             case WAITING_RESULTS -> {
-                if (guiName.contains("Bazaar")) {
-                    int itemSlot = findItemInResults(menu, getCurrentMaterialName());
-                    if (itemSlot >= 0) {
-                        ItemUtils.clickSlot(client, menu, itemSlot);
-                        state = State.WAITING_ITEM_GUI;
-                        lastActionTime = now;
-                    }
+                if (cid == lastClickedContainerId) {
+                    return;
+                }
+                if (!titleLower.contains("bazaar") && !titleLower.contains("search")) {
+                    return;
+                }
+                int itemSlot = findItemInResults(menu, getCurrentMaterialName());
+                if (itemSlot >= 0) {
+                    ItemUtils.clickSlot(client, menu, itemSlot);
+                    lastClickedContainerId = cid;
+                    setState(State.WAITING_ITEM_GUI, now);
+                    lastActionTime = now;
+                    transitionGraceUntil = now + TRANSITION_GRACE_MS;
                 }
             }
             case WAITING_ITEM_GUI -> {
-                if (isItemGui(guiName)) {
-                    ItemUtils.clickSlot(client, menu, placingOrder ? CREATE_ORDER_SLOT : BUY_INSTANTLY_SLOT);
-                    state = State.CLICKING_CUSTOM;
+                if (cid == lastClickedContainerId) {
+                    return;
+                }
+                if (titleLower.contains("confirm") || titleLower.contains("instant buy") || titleLower.contains("how many")) {
+                    return;
+                }
+                if (!isItemGui(guiName)) {
+                    return;
+                }
+                int targetSlot = placingOrder
+                        ? findSlotByName(menu, CREATE_ORDER_SLOT, "create buy order")
+                        : findSlotByName(menu, BUY_INSTANTLY_SLOT, "buy instantly");
+                if (targetSlot >= 0) {
+                    ItemUtils.clickSlot(client, menu, targetSlot);
+                    lastClickedContainerId = cid;
+                    setState(State.CLICKING_CUSTOM, now);
                     lastActionTime = now;
+                    transitionGraceUntil = now + TRANSITION_GRACE_MS;
                 }
             }
             case CLICKING_CUSTOM -> {
-                ItemUtils.clickSlot(client, menu, CUSTOM_AMOUNT_SLOT);
-                state = State.WAITING_AMOUNT_SIGN;
-                lastActionTime = now + 200L;
+                if (cid == lastClickedContainerId) {
+                    return;
+                }
+                // Wait until the actual "Instant Buy" / "How many" menu with "Custom Amount" has loaded
+                if (titleLower.contains("confirm")) {
+                    return;
+                }
+                int customSlot = findCustomAmountSlot(menu);
+                if (customSlot >= 0) {
+                    ItemUtils.clickSlot(client, menu, customSlot);
+                    lastClickedContainerId = cid;
+                    setState(State.WAITING_AMOUNT_SIGN, now);
+                    lastActionTime = now + 150L;
+                    transitionGraceUntil = now + TRANSITION_GRACE_MS;
+                }
             }
             case WAITING_AMOUNT_SIGN -> {
-                // Handled when AbstractSignEditScreen opens
+                // Handled when AbstractSignEditScreen or custom overlay opens
             }
             case CLICKING_TOP_ORDER -> {
-                if (placingOrder) {
-                    ItemUtils.clickSlot(client, menu, TOP_ORDER_SLOT);
-                    state = State.CLICKING_CONFIRM;
+                if (!placingOrder || cid == lastClickedContainerId) {
+                    return;
+                }
+                if (titleLower.contains("confirm")) {
+                    return;
+                }
+                int topSlot = findSlotByName(menu, TOP_ORDER_SLOT, "top order");
+                if (topSlot >= 0) {
+                    ItemUtils.clickSlot(client, menu, topSlot);
+                    lastClickedContainerId = cid;
+                    setState(State.CLICKING_CONFIRM, now);
                     lastActionTime = now;
+                    transitionGraceUntil = now + TRANSITION_GRACE_MS;
                 }
             }
             case CLICKING_CONFIRM -> {
-                ItemUtils.clickSlot(client, menu, CONFIRM_SLOT);
-                if (placingOrder) {
-                    ItemUtils.sendChat("§a[Bazaar] Order placed successfully!");
-                    if (client.player != null) {
-                        client.player.closeContainer();
+                if (cid == lastClickedContainerId) {
+                    return;
+                }
+                if (!titleLower.contains("confirm")) {
+                    return;
+                }
+                int confirmSlot = findConfirmSlot(menu);
+                if (confirmSlot >= 0) {
+                    ItemUtils.clickSlot(client, menu, confirmSlot);
+                    lastClickedContainerId = cid;
+                    lastBackClickTime = 0L;
+                    if (placingOrder) {
+                        ItemUtils.sendChat("§a[Bazaar] Order placed successfully!");
+                        if (client.player != null) {
+                            client.player.closeContainer();
+                        }
+                        forceStop();
+                    } else {
+                        setState(State.CLICKING_BACK, now);
+                        lastActionTime = now + 120L;
+                        transitionGraceUntil = now + TRANSITION_GRACE_MS;
                     }
-                    state = State.IDLE;
-                    placingOrder = false;
-                } else {
-                    state = State.CLICKING_BACK;
                 }
-                lastActionTime = now;
             }
-            case CLICKING_BACK, CLICKING_BACK_2 -> {
-                boolean inMainBazaar = false;
-                if (SEARCH_SLOT < menu.getContainer().getContainerSize()) {
-                    ItemStack searchStack = menu.getContainer().getItem(SEARCH_SLOT);
-                    inMainBazaar = !searchStack.isEmpty()
-                            && ItemUtils.getCleanName(searchStack).toLowerCase().contains("search");
-                }
-
-                if (!inMainBazaar) {
-                    ItemUtils.clickSlot(client, menu, GO_BACK_SLOT);
-                    state = State.CLICKING_BACK_2;
+            case CLICKING_BACK -> {
+                // Check if we're already back in a Bazaar view with the Search sign visible
+                int searchSlot = findSlotByName(menu, SEARCH_SLOT, "search");
+                if (searchSlot >= 0 && titleLower.contains("bazaar")) {
+                    currentMaterialIndex++;
+                    if (currentMaterialIndex < MATERIAL_SEARCH.length) {
+                        currentSearchTerm = MATERIAL_SEARCH[currentMaterialIndex];
+                        currentAmount = targetQuantity * MATERIAL_MULTIPLIER[currentMaterialIndex];
+                        lastClickedContainerId = -1;
+                        setState(State.CLICKING_SEARCH, now);
+                        ItemUtils.sendChat("§e[Bazaar] Buying " + currentAmount + "x "
+                                + MATERIAL_NAMES[currentMaterialIndex] + "...");
+                    } else {
+                        ItemUtils.sendChat("§a[Bazaar] All materials purchased successfully!");
+                        forceStop();
+                    }
                     lastActionTime = now;
-                    break;
+                    return;
                 }
 
-                currentMaterialIndex++;
-                if (currentMaterialIndex < MATERIAL_SEARCH.length) {
-                    currentSearchTerm = MATERIAL_SEARCH[currentMaterialIndex];
-                    currentAmount = targetQuantity * MATERIAL_MULTIPLIER[currentMaterialIndex];
-                    state = State.CLICKING_SEARCH;
-                    ItemUtils.sendChat("§e[Bazaar] Buying " + currentAmount + "x "
-                            + MATERIAL_NAMES[currentMaterialIndex] + "...");
-                } else {
-                    ItemUtils.sendChat("§a[Bazaar] All materials purchased successfully!");
-                    state = State.IDLE;
+                // Wait for container change after Confirm/Back, or retry after BACK_RETRY_DELAY
+                if (cid == lastClickedContainerId && (now - lastBackClickTime < BACK_RETRY_DELAY)) {
+                    return;
                 }
-                lastActionTime = now;
+
+                int backSlot = findSlotByName(menu, GO_BACK_SLOT, "go back");
+                if (backSlot >= 0) {
+                    ItemUtils.clickSlot(client, menu, backSlot);
+                    lastClickedContainerId = cid;
+                    lastBackClickTime = now;
+                    lastActionTime = now;
+                    transitionGraceUntil = now + TRANSITION_GRACE_MS;
+                }
             }
             default -> {
             }
         }
     }
 
-    private void handleSignGui(AbstractSignEditScreen signScreen) {
+    private void handleSignGui(AbstractSignEditScreen signScreen, long now) {
         final String textToType;
         if (state == State.WAITING_SIGN) {
             textToType = currentSearchTerm;
-            state = State.WAITING_RESULTS;
+            setState(State.WAITING_RESULTS, now);
         } else if (state == State.WAITING_AMOUNT_SIGN) {
             textToType = String.valueOf(currentAmount);
-            state = placingOrder ? State.CLICKING_TOP_ORDER : State.CLICKING_CONFIRM;
+            setState(placingOrder ? State.CLICKING_TOP_ORDER : State.CLICKING_CONFIRM, now);
         } else {
             return;
         }
@@ -263,13 +358,14 @@ public class BazaarAutomation {
         accessor.invokeSetMessage(textToType);
         signScreen.onClose();
 
-        lastActionTime = System.currentTimeMillis() + 350L;
+        lastActionTime = now + 220L;
+        transitionGraceUntil = now + TRANSITION_GRACE_MS;
     }
 
     /**
      * Supports Skyblocker's OverlayScreen (and any other mod search overlay that replaces the Bazaar sign with an EditBox).
      */
-    private boolean handleCustomSearchOverlay(Screen screen) {
+    private boolean handleCustomSearchOverlay(Screen screen, long now) {
         EditBox searchBox = null;
         for (GuiEventListener child : screen.children()) {
             if (child instanceof EditBox editBox) {
@@ -284,10 +380,10 @@ public class BazaarAutomation {
         final String textToType;
         if (state == State.WAITING_SIGN) {
             textToType = currentSearchTerm;
-            state = State.WAITING_RESULTS;
+            setState(State.WAITING_RESULTS, now);
         } else if (state == State.WAITING_AMOUNT_SIGN) {
             textToType = String.valueOf(currentAmount);
-            state = placingOrder ? State.CLICKING_TOP_ORDER : State.CLICKING_CONFIRM;
+            setState(placingOrder ? State.CLICKING_TOP_ORDER : State.CLICKING_CONFIRM, now);
         } else {
             return false;
         }
@@ -295,7 +391,8 @@ public class BazaarAutomation {
         searchBox.setValue(textToType);
         screen.onClose();
 
-        lastActionTime = System.currentTimeMillis() + 350L;
+        lastActionTime = now + 220L;
+        transitionGraceUntil = now + TRANSITION_GRACE_MS;
         return true;
     }
 
@@ -306,15 +403,96 @@ public class BazaarAutomation {
         return MATERIAL_NAMES[currentMaterialIndex];
     }
 
-    private static int findItemInResults(ChestMenu menu, String itemName) {
+    private static int findSlotByName(ChestMenu menu, int preferredSlot, String needleLower) {
         int containerSize = Math.min(54, menu.getContainer().getContainerSize());
+        if (preferredSlot >= 0 && preferredSlot < containerSize) {
+            ItemStack pref = menu.getContainer().getItem(preferredSlot);
+            if (!pref.isEmpty() && ItemUtils.getCleanName(pref).toLowerCase(Locale.ROOT).contains(needleLower)) {
+                return preferredSlot;
+            }
+        }
         for (int i = 0; i < containerSize; i++) {
             ItemStack stack = menu.getContainer().getItem(i);
-            if (!stack.isEmpty() && ItemUtils.getCleanName(stack).contains(itemName)) {
+            if (!stack.isEmpty() && ItemUtils.getCleanName(stack).toLowerCase(Locale.ROOT).contains(needleLower)) {
                 return i;
             }
         }
         return -1;
+    }
+
+    private static int findCustomAmountSlot(ChestMenu menu) {
+        int slot = findSlotByName(menu, CUSTOM_AMOUNT_SLOT, "custom amount");
+        if (slot < 0) {
+            return -1;
+        }
+        ItemStack stack = menu.getContainer().getItem(slot);
+        // Make sure it's the "Custom Amount" sign button (not the final Confirm Instant Buy item)
+        for (String line : ItemUtils.getCleanLore(stack)) {
+            String l = line.toLowerCase(Locale.ROOT);
+            if (l.contains("click to buy") || l.contains("click to submit")) {
+                return -1;
+            }
+        }
+        return slot;
+    }
+
+    private static int findConfirmSlot(ChestMenu menu) {
+        int containerSize = Math.min(54, menu.getContainer().getContainerSize());
+        if (CONFIRM_SLOT < containerSize) {
+            ItemStack stack = menu.getContainer().getItem(CONFIRM_SLOT);
+            if (isConfirmButton(stack)) {
+                return CONFIRM_SLOT;
+            }
+        }
+        for (int i = 0; i < containerSize; i++) {
+            ItemStack stack = menu.getContainer().getItem(i);
+            if (isConfirmButton(stack)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isConfirmButton(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        String name = ItemUtils.getCleanName(stack).toLowerCase(Locale.ROOT);
+        if (name.contains("go back") || name.contains("close") || name.isBlank()) {
+            return false;
+        }
+        if (name.contains("confirm") || name.contains("buy order") || name.contains("buy instantly")
+                || name.contains("custom amount")) {
+            return true;
+        }
+        List<String> lore = ItemUtils.getCleanLore(stack);
+        for (String line : lore) {
+            String l = line.toLowerCase(Locale.ROOT);
+            if (l.contains("click to buy") || l.contains("click to submit") || l.contains("click to confirm")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int findItemInResults(ChestMenu menu, String itemName) {
+        int containerSize = Math.min(54, menu.getContainer().getContainerSize());
+        String targetLower = itemName.toLowerCase(Locale.ROOT);
+        int partialMatch = -1;
+        for (int i = 0; i < containerSize; i++) {
+            ItemStack stack = menu.getContainer().getItem(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            String clean = ItemUtils.getCleanName(stack).trim();
+            if (clean.equalsIgnoreCase(itemName)) {
+                return i;
+            }
+            if (partialMatch < 0 && clean.toLowerCase(Locale.ROOT).contains(targetLower)) {
+                partialMatch = i;
+            }
+        }
+        return partialMatch;
     }
 
     private static boolean isItemGui(String guiName) {

@@ -268,9 +268,15 @@ public class HoldAttackScreen extends Screen {
         ).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
-        this.addRenderableWidget(new ValueSlider(x, y, w, 20, 2.0, 5.0, 0.1, config.minerRange,
-                val -> "Reach: " + String.format(Locale.ROOT, "%.1f blocks", val),
+        this.addRenderableWidget(new ValueSlider(x, y, halfW, 20, 2.0, 5.0, 0.1, config.minerRange,
+                val -> "Reach: " + String.format(Locale.ROOT, "%.1f", val),
                 val -> config.minerRange = val));
+
+        this.addRenderableWidget(Button.builder(toggleText("Thru Blocks", config.minerThroughBlocks), btn -> {
+            config.minerThroughBlocks = !config.minerThroughBlocks;
+            btn.setMessage(toggleText("Thru Blocks", config.minerThroughBlocks));
+            config.save();
+        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
         this.addRenderableWidget(new ValueSlider(x, y, w, 20, 40.0, 720.0, 20.0, config.minerAimSpeed,
