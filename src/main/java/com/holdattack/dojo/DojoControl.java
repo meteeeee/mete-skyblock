@@ -6,7 +6,10 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -63,10 +66,13 @@ public final class DojoControl {
                 WitherSkeleton.class,
                 searchBox,
                 e -> e.isAlive() && !e.isRemoved()
+                        && e.getItemBySlot(EquipmentSlot.HEAD).getItem() != Items.REDSTONE_BLOCK
         );
 
         WitherSkeleton best = skeletons.stream()
-                .min(Comparator.comparingDouble(player::distanceToSqr))
+                .max(Comparator
+                        .comparingInt(DojoControl::skeletonQuality)
+                        .thenComparingDouble((WitherSkeleton e) -> -player.distanceToSqr(e)))
                 .orElse(null);
 
         if (best == null) {
@@ -164,6 +170,14 @@ public final class DojoControl {
         float targetPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
 
         AutoDojo.smoothAimWithGcd(client, player, targetYaw, targetPitch, Math.max(cfg.dojoAimSpeed, 360.0), dt, true);
+    }
+
+    private static int skeletonQuality(WitherSkeleton skeleton) {
+        Item head = skeleton.getItemBySlot(EquipmentSlot.HEAD).getItem();
+        if (head == Items.DIAMOND_BLOCK) return 3;
+        if (head == Items.GOLD_BLOCK) return 2;
+        if (head == Items.IRON_BLOCK) return 1;
+        return 0;
     }
 
     private static double clampLeadAgainstWalls(ClientLevel level, double startX, double y, double startZ,

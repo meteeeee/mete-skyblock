@@ -194,6 +194,14 @@ public final class DojoSwiftness {
             if (startupIgnoredBlock != null && player.tickCount < startupIgnoreUntilTick && pos.equals(startupIgnoredBlock)) {
                 continue;
             }
+            // Only move forward to newer pads; never turn back to an older pad we already passed
+            if (entry.getValue().seq <= standingSeq) {
+                continue;
+            }
+            Block b = level.getBlockState(pos).getBlock();
+            if (b != Blocks.WOOL.lime() && b != Blocks.WOOL.green() && b != Blocks.WOOL.white()) {
+                continue;
+            }
             if (!level.getBlockState(pos.above()).isAir()
                     || !level.getBlockState(pos.above(2)).isAir()) {
                 continue;
@@ -208,7 +216,6 @@ public final class DojoSwiftness {
                 continue;
             }
 
-            Block b = level.getBlockState(pos).getBlock();
             double colorBonus = colorFreshnessBonus(b);
             double seqBonus = (entry.getValue().seq - standingSeq) * 6.0;
             double keepBonus = pos.equals(targetBlock) ? 3.5 : 0.0;
