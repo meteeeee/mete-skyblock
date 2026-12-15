@@ -102,10 +102,20 @@ public final class AutoCombat {
         if (cfg == null || !cfg.combatEnabled || !cfg.combatHud || !combatActiveThisTick) {
             return null;
         }
-        String status = (currentTarget != null)
-                ? "§aTargeting §e" + currentTargetLabel
-                : "§7Scanning...";
-        return "§dAuto-Combat §7• " + status;
+        return "§dAuto-Combat §7• " + getShortDetail(cfg);
+    }
+
+    public static String getShortDetail(HoldAttackConfig cfg) {
+        if (currentTarget != null && !currentTargetLabel.isEmpty()) {
+            String name = currentTargetLabel.length() > 18
+                    ? currentTargetLabel.substring(0, 16) + ".."
+                    : currentTargetLabel;
+            return "§a" + name;
+        }
+        if (cfg != null && cfg.combatHoldToActivate && !combatActiveThisTick) {
+            return "§eHold LMB";
+        }
+        return "§7Scanning";
     }
 
     public static void softStop(Minecraft client) {

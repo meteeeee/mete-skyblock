@@ -106,6 +106,12 @@ public class HoldAttackConfig {
     public boolean autoForgeEnabled = true;
     public boolean autoSellEnabled = true;
 
+    // Status HUD overlay settings
+    public boolean hudEnabled = true;
+    public boolean hudShowAllModules = true;
+    public double hudXFrac = 0.012;
+    public double hudYFrac = 0.28;
+
     private transient Set<Block> customBlockCache = new HashSet<>();
 
     public static HoldAttackConfig load() {
@@ -187,6 +193,9 @@ public class HoldAttackConfig {
         if (dojoForceTrial < 0 || dojoForceTrial > 4) dojoForceTrial = 0;
 
         autoExperimentsDelay = Math.max(0L, Math.min(2000L, autoExperimentsDelay));
+
+        hudXFrac = Math.max(0.0, Math.min(1.0, Double.isNaN(hudXFrac) ? 0.012 : hudXFrac));
+        hudYFrac = Math.max(0.0, Math.min(1.0, Double.isNaN(hudYFrac) ? 0.28 : hudYFrac));
 
         if (customBlocks == null) {
             customBlocks = new ArrayList<>();

@@ -41,6 +41,7 @@ public class HoldAttackClient implements ClientModInitializer {
         config = HoldAttackConfig.load();
         Config.INSTANCE.init(FabricLoader.getInstance().getConfigDir());
         KeybindHandler.INSTANCE.registerKeybinds();
+        StatusHud.register();
 
         menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.holdattack.menu",

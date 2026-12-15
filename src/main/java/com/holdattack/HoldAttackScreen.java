@@ -68,6 +68,13 @@ public class HoldAttackScreen extends Screen {
 
         int widgetX = panelX + 14;
         int widgetWidth = PANEL_WIDTH - 28; // 248
+
+        this.addRenderableWidget(Button.builder(Component.literal("§b✥ HUD"), btn -> {
+            if (this.minecraft != null) {
+                this.minecraft.gui.setScreen(new HudEditorScreen(this, config));
+            }
+        }).bounds(panelX + PANEL_WIDTH - 52, panelY + 3, 46, 18).build());
+
         int tabY = panelY + 29;
         int tabW = 46;
         int tabGap = 4;
@@ -525,7 +532,7 @@ public class HoldAttackScreen extends Screen {
         graphics.fill(panelX, panelY + 24, panelX + PANEL_WIDTH, panelY + 25, 0xFF5865F2);
         graphics.outline(panelX, panelY, PANEL_WIDTH, PANEL_HEIGHT, 0xFF32384D);
 
-        graphics.centeredText(this.font, "METE SKYBLOCK  •  CLICKER, MINER & COMBAT", panelX + PANEL_WIDTH / 2, panelY + 8, 0xFFFFFFFF);
+        graphics.centeredText(this.font, "METE SKYBLOCK", panelX + PANEL_WIDTH / 2 - 14, panelY + 8, 0xFFFFFFFF);
 
         String footer = (listening != ListenTarget.NONE)
                 ? "Press any key to bind  •  ESC to cancel"

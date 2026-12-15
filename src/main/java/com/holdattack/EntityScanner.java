@@ -5,6 +5,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
@@ -24,6 +25,7 @@ public final class EntityScanner {
     private static final Pattern SKYBLOCK_LEVEL = Pattern.compile("\\[Lv\\d+\\]\\s*", Pattern.CASE_INSENSITIVE);
     private static final Pattern SKYBLOCK_HP_TAIL = Pattern.compile("\\s+[\\d.,]+[kKmMbB]?\\s*/\\s*[\\d.,]+[kKmMbB]?.*$");
     private static final Pattern SKYBLOCK_HP_DETECT = Pattern.compile("(\\[Lv\\d+\\]|[\\d.,]+[kKmMbB]?\\s*/\\s*[\\d.,]+[kKmMbB]?|❤)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SKYBLOCK_PET_HOLO = Pattern.compile("\\[Lv\\d+\\]\\s+[A-Za-z0-9_]{2,16}'s\\s+", Pattern.CASE_INSENSITIVE);
     private static final Pattern TRAILING_SYMBOLS = Pattern.compile("[^\\p{Alnum}\\s'\\-]+$");
 
     private static final Set<String> IGNORED_HOLOGRAM_LINES = Set.of(
@@ -91,7 +93,11 @@ public final class EntityScanner {
             if (dist > radius) {
                 continue;
             }
-            results.add(describeMob(mob, dist, namedStands));
+            ScannedMob sm = describeMob(mob, dist, namedStands);
+            if (isIgnoredPetOrFakeWither(mob, sm)) {
+                continue;
+            }
+            results.add(sm);
         }
 
         results.sort(Comparator.comparingDouble(ScannedMob::distance));
@@ -125,8 +131,10 @@ public final class EntityScanner {
 
         boolean playerSkinMob = mob instanceof Player;
         boolean hasHpHolo = holoName != null && SKYBLOCK_HP_DETECT.matcher(holoName).find();
+        boolean isPlayerPet = holoName != null && SKYBLOCK_PET_HOLO.matcher(holoName).find();
+        boolean isFakeOrPetWither = (mob instanceof WitherBoss) && !hasHpHolo && baseName.equalsIgnoreCase("wither");
         // Standard vanilla hostiles OR SkyBlock player-skin combat mobs that have a [Lv]/HP hologram
-        boolean hostile = (mob instanceof Enemy) || (playerSkinMob && hasHpHolo);
+        boolean hostile = !isPlayerPet && !isFakeOrPetWither && ((mob instanceof Enemy) || (playerSkinMob && hasHpHolo));
 
         return new ScannedMob(
                 mob,
@@ -141,6 +149,19 @@ public final class EntityScanner {
         );
     }
 
+    private static boolean isIgnoredPetOrFakeWither(LivingEntity mob, ScannedMob sm) {
+        if (sm != null && SKYBLOCK_PET_HOLO.matcher(sm.rawDisplayName()).find()) {
+            return true;
+        }
+        if (mob instanceof WitherBoss) {
+            boolean hasHpHolo = sm != null && SKYBLOCK_HP_DETECT.matcher(sm.rawDisplayName()).find();
+            if (!hasHpHolo && (sm == null || sm.rawDisplayName().equalsIgnoreCase("wither"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static boolean isCandidateEntity(LivingEntity e, LocalPlayer player, boolean includeRealPlayers) {
         if (e == null || e == player || !e.isAlive() || e.isSpectator()) {
             return false;
@@ -150,6 +171,12 @@ public final class EntityScanner {
         }
         if (e.getHealth() <= 0.0f) {
             return false;
+        }
+        if (e instanceof WitherBoss wither) {
+            // Ignore invisible bossbar withers and shrunken Wither Pets / Witherborn mini-withers
+            if (wither.isInvisible() || wither.getInvulnerableTicks() > 0 || wither.getScale() < 0.6f) {
+                return false;
+            }
         }
         if (e instanceof Player) {
             // Never target invisible player entities (protects against invisible anti-cheat bots)

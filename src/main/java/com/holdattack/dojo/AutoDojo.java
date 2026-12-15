@@ -104,6 +104,16 @@ public final class AutoDojo {
         if (cfg == null || !cfg.dojoEnabled || !cfg.dojoHud || activeTrial == Trial.NONE) {
             return null;
         }
+        String prefix = (cfg.dojoForceTrial > 0)
+                ? "§6Dojo [TEST:" + activeTrial.displayName() + "]"
+                : "§6Auto-Dojo";
+        return prefix + " §7• " + getShortDetail(cfg);
+    }
+
+    public static String getShortDetail(HoldAttackConfig cfg) {
+        if (activeTrial == Trial.NONE) {
+            return "§7Ready";
+        }
         String detail = switch (activeTrial) {
             case CONTROL -> DojoControl.getHudStatus();
             case MASTERY -> DojoMastery.getHudStatus();
@@ -111,10 +121,7 @@ public final class AutoDojo {
             case SWIFTNESS -> DojoSwiftness.getHudStatus();
             case NONE -> "";
         };
-        String prefix = (cfg.dojoForceTrial > 0)
-                ? "§6Dojo [TEST:" + activeTrial.displayName() + "]"
-                : "§6Auto-Dojo §e" + activeTrial.displayName();
-        return prefix + " §7• " + detail;
+        return "§e" + activeTrial.displayName() + " §7• " + detail;
     }
 
     public static void resetAll(Minecraft client) {

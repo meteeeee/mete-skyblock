@@ -248,10 +248,14 @@ public final class AutoMiner {
         if (cfg == null || !cfg.minerEnabled || !cfg.minerHud || MinerFailsafe.isActive()) {
             return null;
         }
-        String status = (currentTarget != null && lastTargetBlock != null)
-                ? "§aMining §e" + describeBlock(lastTargetBlock) + (directMiningThroughBlock ? " §7(Thru)" : "")
-                : "§7Scanning...";
-        return "§bAuto-Miner §7• " + status;
+        return "§bAuto-Miner §7• " + getShortDetail(cfg);
+    }
+
+    public static String getShortDetail(HoldAttackConfig cfg) {
+        if (currentTarget != null && lastTargetBlock != null) {
+            return "§aMining §e" + describeBlock(lastTargetBlock) + (directMiningThroughBlock ? " §7(Thru)" : "");
+        }
+        return "§7Scanning";
     }
 
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {

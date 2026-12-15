@@ -1,43 +1,146 @@
 package com.holdattack;
 
 import com.holdattack.dojo.AutoDojo;
+import com.metes.autoexperiments.config.Config;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.resources.Identifier;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
- * Renders non-intrusive top-left status pills so active modules don't overwrite Hypixel SkyBlock's action bar.
+ * Renders an adjustable module status list on screen via Fabric's HudElementRegistry
+ * without overwriting Hypixel SkyBlock's action bar.
  */
 public final class StatusHud {
+    public record HudLine(String text, int accentColor) {
+    }
+
+    public record HudBounds(int x, int y, int width, int height) {
+    }
+
+    private static final Identifier HUD_ID = Identifier.fromNamespaceAndPath("holdattack", "status_hud");
+    private static boolean registered = false;
+
     private StatusHud() {
+    }
+
+    public static void register() {
+        if (registered) {
+            return;
+        }
+        registered = true;
+        HudElementRegistry.addLast(HUD_ID, (graphics, deltaTracker) -> render(Minecraft.getInstance(), graphics));
     }
 
     public static void render(Minecraft client, GuiGraphicsExtractor graphics) {
         if (client == null || client.player == null || client.level == null) {
             return;
         }
-        HoldAttackConfig cfg = HoldAttackClient.getConfig();
-        if (cfg == null) {
+        if (client.gui.hud.isHidden() || client.gui.hud.getDebugOverlay().showDebugScreen()) {
             return;
         }
-
-        int x = 6;
-        int y = 6;
-
-        y = drawLine(client, graphics, x, y, MinerFailsafe.getHudStatus(), 0xFFFF5555);
-        y = drawLine(client, graphics, x, y, AutoMiner.getHudStatus(cfg), 0xFF55FFFF);
-        y = drawLine(client, graphics, x, y, AutoDojo.getHudStatus(cfg), 0xFFFFAA00);
-        drawLine(client, graphics, x, y, AutoCombat.getHudStatus(cfg), 0xFFFF55FF);
+        if (client.gui.screen() instanceof HudEditorScreen) {
+            return;
+        }
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        if (cfg == null || !cfg.hudEnabled) {
+            return;
+        }
+        renderBox(client, graphics, cfg, false);
     }
 
-    private static int drawLine(Minecraft client, GuiGraphicsExtractor graphics, int x, int y,
-                                String text, int accentColor) {
-        if (text == null || text.isEmpty()) {
-            return y;
+    public static HudBounds renderBox(Minecraft client, GuiGraphicsExtractor graphics, HoldAttackConfig cfg,
+                                      boolean forcePreview) {
+        if (client == null || cfg == null) {
+            return new HudBounds(6, 6, 120, 14);
         }
-        int textW = client.font.width(text);
-        graphics.fill(x, y, x + textW + 10, y + 13, 0xAA14161D);
-        graphics.fill(x, y, x + 2, y + 13, accentColor);
-        graphics.text(client.font, text, x + 5, y + 3, 0xFFFFFFFF, true);
-        return y + 15;
+        List<HudLine> lines = buildLines(cfg, forcePreview);
+        if (lines.isEmpty()) {
+            return null;
+        }
+
+        int maxTextW = 0;
+        for (HudLine line : lines) {
+            maxTextW = Math.max(maxTextW, client.font.width(line.text()));
+        }
+
+        int boxW = maxTextW + 10;
+        int rowStep = 14;
+        int boxH = lines.size() * rowStep - 1;
+
+        int screenW = Math.max(1, graphics.guiWidth());
+        int screenH = Math.max(1, graphics.guiHeight());
+
+        int maxX = Math.max(4, screenW - boxW - 4);
+        int maxY = Math.max(4, screenH - boxH - 4);
+        int boxX = Math.max(4, Math.min(maxX, (int) Math.round(cfg.hudXFrac * Math.max(0, screenW - boxW))));
+        int boxY = Math.max(4, Math.min(maxY, (int) Math.round(cfg.hudYFrac * Math.max(0, screenH - boxH))));
+
+        boolean rightAlign = cfg.hudXFrac > 0.5;
+        int y = boxY;
+        for (HudLine line : lines) {
+            int pillW = client.font.width(line.text()) + 10;
+            int pillX = rightAlign ? (boxX + boxW - pillW) : boxX;
+            graphics.fill(pillX, y, pillX + pillW, y + 13, 0xB814161D);
+            if (rightAlign) {
+                graphics.fill(pillX + pillW - 2, y, pillX + pillW, y + 13, line.accentColor());
+            } else {
+                graphics.fill(pillX, y, pillX + 2, y + 13, line.accentColor());
+            }
+            graphics.text(client.font, line.text(), pillX + 5, y + 3, 0xFFFFFFFF, true);
+            y += rowStep;
+        }
+
+        return new HudBounds(boxX, boxY, boxW, boxH);
+    }
+
+    public static List<HudLine> buildLines(HoldAttackConfig cfg, boolean forcePreview) {
+        List<HudLine> lines = new ArrayList<>();
+
+        String failsafe = MinerFailsafe.getHudStatus();
+        if (failsafe != null) {
+            lines.add(new HudLine(failsafe, 0xFFFF5555));
+        }
+
+        if (cfg.enabled) {
+            String cps = String.format(Locale.ROOT, "%.0f-%.0f", cfg.minCps, cfg.maxCps);
+            lines.add(new HudLine("§fClicker: §aON §7(" + cps + ")", 0xFF55FF55));
+        } else if (cfg.hudShowAllModules) {
+            lines.add(new HudLine("§7Clicker: §cOFF", 0xFF4B5266));
+        }
+
+        if (cfg.minerEnabled) {
+            lines.add(new HudLine("§fMiner: §aON §7• " + AutoMiner.getShortDetail(cfg), 0xFF55FFFF));
+        } else if (cfg.hudShowAllModules) {
+            lines.add(new HudLine("§7Miner: §cOFF", 0xFF4B5266));
+        }
+
+        if (cfg.combatEnabled) {
+            lines.add(new HudLine("§fCombat: §aON §7• " + AutoCombat.getShortDetail(cfg), 0xFFFF55FF));
+        } else if (cfg.hudShowAllModules) {
+            lines.add(new HudLine("§7Combat: §cOFF", 0xFF4B5266));
+        }
+
+        if (cfg.dojoEnabled) {
+            lines.add(new HudLine("§fDojo: §aON §7• " + AutoDojo.getShortDetail(cfg), 0xFFFFAA00));
+        } else if (cfg.hudShowAllModules) {
+            lines.add(new HudLine("§7Dojo: §cOFF", 0xFF4B5266));
+        }
+
+        if (Config.INSTANCE.getAutoExperiments()) {
+            lines.add(new HudLine("§fExperiments: §aON", 0xFF5865F2));
+        } else if (cfg.hudShowAllModules) {
+            lines.add(new HudLine("§7Experiments: §cOFF", 0xFF4B5266));
+        }
+
+        if (lines.isEmpty() && forcePreview) {
+            lines.add(new HudLine("§bMete HUD §7(No active modules)", 0xFF5865F2));
+        }
+
+        return lines;
     }
 }
