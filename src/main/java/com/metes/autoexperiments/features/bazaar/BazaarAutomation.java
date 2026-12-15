@@ -55,10 +55,17 @@ public class BazaarAutomation {
     private int lastClickedContainerId = -1;
     private long lastBackClickTime = 0L;
 
-    private static final long ACTION_DELAY = 260L;
+    private Screen activeSignScreen = null;
+    private long signOpenedAt = 0L;
+    private boolean signTextWritten = false;
+    private long signSubmitAt = 0L;
+
+    private static final long ACTION_DELAY = 380L;
     private static final long BACK_RETRY_DELAY = 850L;
     private static final long TRANSITION_GRACE_MS = 1800L;
     private static final long STAGE_TIMEOUT_MS = 10000L;
+    private static final long SIGN_OPEN_SETTLE_MS = 220L;
+    private static final long SIGN_SUBMIT_DELAY_MS = 220L;
 
     private boolean placingOrder = false;
     private int currentMaterialIndex = 0;
@@ -129,6 +136,14 @@ public class BazaarAutomation {
         placingOrder = false;
         lastClickedContainerId = -1;
         lastBackClickTime = 0L;
+        resetSignState();
+    }
+
+    private void resetSignState() {
+        activeSignScreen = null;
+        signOpenedAt = 0L;
+        signTextWritten = false;
+        signSubmitAt = 0L;
     }
 
     public boolean isRunning() {
@@ -138,6 +153,7 @@ public class BazaarAutomation {
     private void setState(State next, long now) {
         state = next;
         stateEnteredTime = now;
+        resetSignState();
     }
 
     public void onTick(Minecraft client) {
@@ -149,10 +165,6 @@ public class BazaarAutomation {
         if (now - stateEnteredTime > STAGE_TIMEOUT_MS) {
             ItemUtils.sendChat("§c[Bazaar] Timed out waiting at " + state.name() + ". Stopping.");
             forceStop();
-            return;
-        }
-
-        if (now - lastActionTime < ACTION_DELAY) {
             return;
         }
 
@@ -168,6 +180,10 @@ public class BazaarAutomation {
             if (handleCustomSearchOverlay(currentScreen, now)) {
                 return;
             }
+        }
+
+        if (now - lastActionTime < ACTION_DELAY) {
+            return;
         }
 
         if (!(currentScreen instanceof ContainerScreen containerScreen)) {
@@ -345,20 +361,47 @@ public class BazaarAutomation {
         final String textToType;
         if (state == State.WAITING_SIGN) {
             textToType = currentSearchTerm;
-            setState(State.WAITING_RESULTS, now);
         } else if (state == State.WAITING_AMOUNT_SIGN) {
             textToType = String.valueOf(currentAmount);
-            setState(placingOrder ? State.CLICKING_TOP_ORDER : State.CLICKING_CONFIRM, now);
         } else {
             return;
         }
 
-        SignEditScreenAccessor accessor = (SignEditScreenAccessor) signScreen;
-        accessor.setLine(0);
-        accessor.invokeSetMessage(textToType);
-        signScreen.onClose();
+        if (signScreen != activeSignScreen) {
+            activeSignScreen = signScreen;
+            signOpenedAt = now;
+            signTextWritten = false;
+            signSubmitAt = 0L;
+            return;
+        }
 
-        lastActionTime = now + 220L;
+        if (now - signOpenedAt < SIGN_OPEN_SETTLE_MS) {
+            return;
+        }
+
+        if (!signTextWritten) {
+            SignEditScreenAccessor accessor = (SignEditScreenAccessor) signScreen;
+            accessor.setLine(0);
+            accessor.invokeSetMessage(textToType);
+            signTextWritten = true;
+            signSubmitAt = now + SIGN_SUBMIT_DELAY_MS;
+            return;
+        }
+
+        if (now < signSubmitAt) {
+            return;
+        }
+
+        if (state == State.WAITING_SIGN) {
+            setState(State.WAITING_RESULTS, now);
+        } else {
+            setState(placingOrder ? State.CLICKING_TOP_ORDER : State.CLICKING_CONFIRM, now);
+        }
+
+        signScreen.onClose();
+        resetSignState();
+
+        lastActionTime = now + 260L;
         transitionGraceUntil = now + TRANSITION_GRACE_MS;
     }
 
@@ -380,18 +423,45 @@ public class BazaarAutomation {
         final String textToType;
         if (state == State.WAITING_SIGN) {
             textToType = currentSearchTerm;
-            setState(State.WAITING_RESULTS, now);
         } else if (state == State.WAITING_AMOUNT_SIGN) {
             textToType = String.valueOf(currentAmount);
-            setState(placingOrder ? State.CLICKING_TOP_ORDER : State.CLICKING_CONFIRM, now);
         } else {
             return false;
         }
 
-        searchBox.setValue(textToType);
-        screen.onClose();
+        if (screen != activeSignScreen) {
+            activeSignScreen = screen;
+            signOpenedAt = now;
+            signTextWritten = false;
+            signSubmitAt = 0L;
+            return true;
+        }
 
-        lastActionTime = now + 220L;
+        if (now - signOpenedAt < SIGN_OPEN_SETTLE_MS) {
+            return true;
+        }
+
+        if (!signTextWritten) {
+            searchBox.setValue(textToType);
+            signTextWritten = true;
+            signSubmitAt = now + SIGN_SUBMIT_DELAY_MS;
+            return true;
+        }
+
+        if (now < signSubmitAt) {
+            return true;
+        }
+
+        if (state == State.WAITING_SIGN) {
+            setState(State.WAITING_RESULTS, now);
+        } else {
+            setState(placingOrder ? State.CLICKING_TOP_ORDER : State.CLICKING_CONFIRM, now);
+        }
+
+        screen.onClose();
+        resetSignState();
+
+        lastActionTime = now + 260L;
         transitionGraceUntil = now + TRANSITION_GRACE_MS;
         return true;
     }
