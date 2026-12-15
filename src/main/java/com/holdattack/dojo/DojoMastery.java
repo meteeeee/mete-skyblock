@@ -54,6 +54,7 @@ public final class DojoMastery {
     private static float computedYaw = 0.0f;
     private static float computedPitch = 0.0f;
     private static double computedFlightMs = 200.0;
+    private static int fullScanCooldown = 0;
 
     private DojoMastery() {
     }
@@ -67,6 +68,7 @@ public final class DojoMastery {
         TRACKED.clear();
         currentTarget = null;
         lastReleaseMs = 0L;
+        fullScanCooldown = 0;
     }
 
     private static void releaseBowKey(Minecraft client) {
@@ -243,6 +245,11 @@ public final class DojoMastery {
                 }
             }
         }
+
+        if (--fullScanCooldown > 0) {
+            return;
+        }
+        fullScanCooldown = 3;
 
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int x = minX; x <= maxX; x++) {

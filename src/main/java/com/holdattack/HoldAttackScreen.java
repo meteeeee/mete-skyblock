@@ -47,7 +47,7 @@ public class HoldAttackScreen extends Screen {
 
     public HoldAttackScreen(HoldAttackConfig config, KeyMapping menuKey,
                             KeyMapping minerToggleKey, KeyMapping combatToggleKey) {
-        super(Component.literal("Lowkey Clicker & Miner"));
+        super(Component.literal("Mete SkyBlock"));
         this.config = config;
         this.menuKey = menuKey;
         this.minerToggleKey = minerToggleKey;
@@ -525,7 +525,7 @@ public class HoldAttackScreen extends Screen {
         graphics.fill(panelX, panelY + 24, panelX + PANEL_WIDTH, panelY + 25, 0xFF5865F2);
         graphics.outline(panelX, panelY, PANEL_WIDTH, PANEL_HEIGHT, 0xFF32384D);
 
-        graphics.centeredText(this.font, "LOWKEY  •  CLICKER, MINER & COMBAT", panelX + PANEL_WIDTH / 2, panelY + 8, 0xFFFFFFFF);
+        graphics.centeredText(this.font, "METE SKYBLOCK  •  CLICKER, MINER & COMBAT", panelX + PANEL_WIDTH / 2, panelY + 8, 0xFFFFFFFF);
 
         String footer = (listening != ListenTarget.NONE)
                 ? "Press any key to bind  •  ESC to cancel"

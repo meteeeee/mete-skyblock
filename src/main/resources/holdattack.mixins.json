@@ -6,6 +6,7 @@
     "CameraMixin",
     "ClientLevelMixin",
     "FailsafePacketMixin",
+    "HudMixin",
     "KeyboardInputMixin",
     "MinecraftAccessor",
     "MinecraftClientMixin",

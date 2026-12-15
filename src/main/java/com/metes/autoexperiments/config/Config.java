@@ -1,141 +1,130 @@
 package com.metes.autoexperiments.config;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
+import com.holdattack.HoldAttackClient;
+import com.holdattack.HoldAttackConfig;
 
-import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.nio.file.Path;
 
 /**
- * Stores and persists AutoExperiments configuration in config/autoexperiments.json.
+ * Facade delegating SkyBlock solver & automation settings into unified HoldAttackConfig (config/holdattack.json).
  */
 public class Config {
     public static final Config INSTANCE = new Config();
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static File configFile;
 
-    private boolean autoExperiments = true;
-    private boolean autoCloseExperiments = true;
-    private long autoExperimentsDelay = 100L;
-    private boolean bazaarTrackerEnabled = true;
-    private boolean autoForgeEnabled = true;
-    private boolean autoSellEnabled = true;
+    private boolean fallbackAutoExperiments = true;
+    private boolean fallbackAutoCloseExperiments = true;
+    private long fallbackAutoExperimentsDelay = 100L;
+    private boolean fallbackBazaarTrackerEnabled = true;
+    private boolean fallbackAutoForgeEnabled = true;
+    private boolean fallbackAutoSellEnabled = true;
 
     public boolean getAutoExperiments() {
-        return autoExperiments;
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        return cfg != null ? cfg.autoExperiments : fallbackAutoExperiments;
     }
 
     public boolean getAutoCloseExperiments() {
-        return autoCloseExperiments;
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        return cfg != null ? cfg.autoCloseExperiments : fallbackAutoCloseExperiments;
     }
 
     public long getAutoExperimentsDelay() {
-        return autoExperimentsDelay;
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        return cfg != null ? cfg.autoExperimentsDelay : fallbackAutoExperimentsDelay;
     }
 
     public boolean getBazaarTrackerEnabled() {
-        return bazaarTrackerEnabled;
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        return cfg != null ? cfg.bazaarTrackerEnabled : fallbackBazaarTrackerEnabled;
     }
 
     public boolean getAutoForgeEnabled() {
-        return autoForgeEnabled;
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        return cfg != null ? cfg.autoForgeEnabled : fallbackAutoForgeEnabled;
     }
 
     public boolean getAutoSellEnabled() {
-        return autoSellEnabled;
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        return cfg != null ? cfg.autoSellEnabled : fallbackAutoSellEnabled;
     }
 
     public void setAutoExperiments(boolean value) {
-        autoExperiments = value;
-        save();
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        if (cfg != null) {
+            cfg.autoExperiments = value;
+            cfg.save();
+        } else {
+            fallbackAutoExperiments = value;
+        }
     }
 
     public void setAutoCloseExperiments(boolean value) {
-        autoCloseExperiments = value;
-        save();
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        if (cfg != null) {
+            cfg.autoCloseExperiments = value;
+            cfg.save();
+        } else {
+            fallbackAutoCloseExperiments = value;
+        }
     }
 
     public void setAutoExperimentsDelay(long value) {
-        autoExperimentsDelay = Math.max(0L, Math.min(2000L, value));
-        save();
+        long clamped = Math.max(0L, Math.min(2000L, value));
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        if (cfg != null) {
+            cfg.autoExperimentsDelay = clamped;
+            cfg.save();
+        } else {
+            fallbackAutoExperimentsDelay = clamped;
+        }
     }
 
     public void setBazaarTrackerEnabled(boolean value) {
-        bazaarTrackerEnabled = value;
-        save();
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        if (cfg != null) {
+            cfg.bazaarTrackerEnabled = value;
+            cfg.save();
+        } else {
+            fallbackBazaarTrackerEnabled = value;
+        }
     }
 
     public void setAutoForgeEnabled(boolean value) {
-        autoForgeEnabled = value;
-        save();
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        if (cfg != null) {
+            cfg.autoForgeEnabled = value;
+            cfg.save();
+        } else {
+            fallbackAutoForgeEnabled = value;
+        }
     }
 
     public void setAutoSellEnabled(boolean value) {
-        autoSellEnabled = value;
-        save();
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        if (cfg != null) {
+            cfg.autoSellEnabled = value;
+            cfg.save();
+        } else {
+            fallbackAutoSellEnabled = value;
+        }
     }
 
     public void toggleAutoExperiments() {
-        autoExperiments = !autoExperiments;
-        save();
+        setAutoExperiments(!getAutoExperiments());
     }
 
     public void init(Path configDir) {
-        configFile = new File(configDir.toFile(), "autoexperiments.json");
-        load();
+        // Unified under HoldAttackConfig
     }
 
     public void load() {
-        if (configFile == null || !configFile.exists()) {
-            return;
-        }
-        try (FileReader reader = new FileReader(configFile)) {
-            ConfigData data = GSON.fromJson(reader, ConfigData.class);
-            if (data != null) {
-                autoExperiments = data.autoExperiments;
-                autoCloseExperiments = data.autoCloseExperiments;
-                autoExperimentsDelay = Math.max(0L, Math.min(2000L, data.autoExperimentsDelay));
-                bazaarTrackerEnabled = data.bazaarTrackerEnabled;
-                autoForgeEnabled = data.autoForgeEnabled;
-                autoSellEnabled = data.autoSellEnabled;
-            }
-        } catch (Exception e) {
-            System.out.println("AutoExperiments: Failed to load config: " + e.getMessage());
-        }
+        // Unified under HoldAttackConfig
     }
 
     public void save() {
-        if (configFile == null) {
-            return;
+        HoldAttackConfig cfg = HoldAttackClient.getConfig();
+        if (cfg != null) {
+            cfg.save();
         }
-        try {
-            File parent = configFile.getParentFile();
-            if (parent != null) {
-                parent.mkdirs();
-            }
-            try (FileWriter writer = new FileWriter(configFile)) {
-                ConfigData data = new ConfigData();
-                data.autoExperiments = autoExperiments;
-                data.autoCloseExperiments = autoCloseExperiments;
-                data.autoExperimentsDelay = autoExperimentsDelay;
-                data.bazaarTrackerEnabled = bazaarTrackerEnabled;
-                data.autoForgeEnabled = autoForgeEnabled;
-                data.autoSellEnabled = autoSellEnabled;
-                GSON.toJson(data, writer);
-            }
-        } catch (Exception e) {
-            System.out.println("AutoExperiments: Failed to save config: " + e.getMessage());
-        }
-    }
-
-    private static class ConfigData {
-        boolean autoExperiments = true;
-        boolean autoCloseExperiments = true;
-        long autoExperimentsDelay = 100L;
-        boolean bazaarTrackerEnabled = true;
-        boolean autoForgeEnabled = true;
-        boolean autoSellEnabled = true;
     }
 }

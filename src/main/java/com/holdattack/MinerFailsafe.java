@@ -58,7 +58,6 @@ public final class MinerFailsafe {
     private static long ignoreTriggersUntilMs = 0L;
     private static long lastManualUseMs = 0L;
     private static ClientLevel lastLevel = null;
-    private static int hudCounter = 0;
 
     private MinerFailsafe() {
     }
@@ -69,6 +68,14 @@ public final class MinerFailsafe {
 
     public static boolean isLookingAround() {
         return stage == Stage.GLANCE_1 || stage == Stage.GLANCE_2 || stage == Stage.GLANCE_RETURN;
+    }
+
+    public static String getHudStatus() {
+        if (stage == Stage.IDLE) {
+            return null;
+        }
+        String tag = testMode ? "§dFailsafe Test" : "§cFAILSAFE";
+        return tag + " §7• " + stageLabel() + " §8(Move mouse/WASD to stop)";
     }
 
     /**
@@ -239,7 +246,6 @@ public final class MinerFailsafe {
         yawRemainder = 0.0;
         pitchRemainder = 0.0;
         repeatAlarmCount = 0;
-        hudCounter = 0;
 
         if (cfg.failsafeAlarm) {
             playTestAlarm(client, cfg);
@@ -312,14 +318,6 @@ public final class MinerFailsafe {
             } else {
                 nextRepeatAlarmMs = 0L;
             }
-        }
-
-        if (++hudCounter >= 10) {
-            hudCounter = 0;
-            String tag = testMode ? "§dFailsafe Test" : "§cFAILSAFE";
-            client.player.sendOverlayMessage(Component.literal(
-                    tag + " §7• " + stageLabel() + " §8(Move mouse/WASD to stop)"
-            ));
         }
     }
 

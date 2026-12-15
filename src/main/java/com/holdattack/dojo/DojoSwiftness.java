@@ -146,7 +146,7 @@ public final class DojoSwiftness {
         double horizDist = Math.hypot(dx, dz);
 
         if (horizDist < 0.32) {
-            overrideActive = true;
+            overrideActive = false;
             moveOverride = AutoDojo.MoveOverride.NONE;
             return;
         }

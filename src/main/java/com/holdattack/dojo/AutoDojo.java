@@ -52,7 +52,6 @@ public final class AutoDojo {
     private static Trial detectedTrial = Trial.NONE;
     private static Trial activeTrial = Trial.NONE;
     private static long lastFrameNs = 0L;
-    private static int hudCounter = 0;
 
     // Shared sub-GCD remainder accumulators for smooth turns
     private static double yawRemainder = 0.0;
@@ -101,6 +100,23 @@ public final class AutoDojo {
         return DojoSwiftness.getMoveOverride();
     }
 
+    public static String getHudStatus(HoldAttackConfig cfg) {
+        if (cfg == null || !cfg.dojoEnabled || !cfg.dojoHud || activeTrial == Trial.NONE) {
+            return null;
+        }
+        String detail = switch (activeTrial) {
+            case CONTROL -> DojoControl.getHudStatus();
+            case MASTERY -> DojoMastery.getHudStatus();
+            case DISCIPLINE -> DojoDiscipline.getHudStatus();
+            case SWIFTNESS -> DojoSwiftness.getHudStatus();
+            case NONE -> "";
+        };
+        String prefix = (cfg.dojoForceTrial > 0)
+                ? "§6Dojo [TEST:" + activeTrial.displayName() + "]"
+                : "§6Auto-Dojo §e" + activeTrial.displayName();
+        return prefix + " §7• " + detail;
+    }
+
     public static void resetAll(Minecraft client) {
         if (activeTrial != Trial.NONE || DojoDiscipline.isFreeLookActive()
                 || DojoMastery.isDrawingBow() || DojoSwiftness.hasMoveOverride()) {
@@ -112,7 +128,6 @@ public final class AutoDojo {
         activeTrial = Trial.NONE;
         yawRemainder = 0.0;
         pitchRemainder = 0.0;
-        hudCounter = 0;
     }
 
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
@@ -147,19 +162,6 @@ public final class AutoDojo {
                 // Still let Discipline finish smooth head return if it was just unlocked
                 DojoDiscipline.onIdleTick(client);
             }
-        }
-
-        if (activeTrial != Trial.NONE && cfg.dojoHud && ++hudCounter >= 10) {
-            hudCounter = 0;
-            String detail = switch (activeTrial) {
-                case CONTROL -> DojoControl.getHudStatus();
-                case MASTERY -> DojoMastery.getHudStatus();
-                case DISCIPLINE -> DojoDiscipline.getHudStatus();
-                case SWIFTNESS -> DojoSwiftness.getHudStatus();
-                case NONE -> "";
-            };
-            String prefix = (cfg.dojoForceTrial > 0) ? "§6Dojo [TEST:" + activeTrial.displayName() + "]" : "§6Auto-Dojo §e" + activeTrial.displayName();
-            client.player.sendOverlayMessage(Component.literal(prefix + " §7• " + detail));
         }
     }
 
@@ -209,7 +211,6 @@ public final class AutoDojo {
         if (prev == Trial.SWIFTNESS) DojoSwiftness.reset();
         yawRemainder = 0.0;
         pitchRemainder = 0.0;
-        hudCounter = 0;
     }
 
     /**

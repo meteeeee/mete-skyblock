@@ -1,6 +1,8 @@
 package com.holdattack.mixin;
 
 import com.holdattack.MinerFailsafe;
+import com.metes.autoexperiments.features.shop.AutoSell;
+import com.metes.autoexperiments.util.ItemUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
@@ -118,9 +120,11 @@ public class FailsafePacketMixin {
     @Inject(method = "handleSystemChat", at = @At("HEAD"))
     private void holdattack$onSystemChat(ClientboundSystemChatPacket packet, CallbackInfo ci) {
         Minecraft client = Minecraft.getInstance();
-        if (!client.isSameThread() || packet.overlay()) {
+        if (!client.isSameThread() || packet == null || packet.overlay() || packet.content() == null) {
             return;
         }
-        MinerFailsafe.onSystemChat(client, packet.content().getString());
+        String text = packet.content().getString();
+        MinerFailsafe.onSystemChat(client, text);
+        AutoSell.INSTANCE.onChatReceived(ItemUtils.strip(text));
     }
 }

@@ -2,6 +2,8 @@ package com.holdattack;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -96,23 +98,52 @@ public class HoldAttackConfig {
     public double dojoControlLeadTicks = 4.5;
     public int dojoForceTrial = 0; // 0 = Auto (Scoreboard), 1..4 = Force Test
 
+    // SkyBlock Solvers & Automation settings (unified from autoexperiments.json)
+    public boolean autoExperiments = true;
+    public boolean autoCloseExperiments = true;
+    public long autoExperimentsDelay = 100L;
+    public boolean bazaarTrackerEnabled = true;
+    public boolean autoForgeEnabled = true;
+    public boolean autoSellEnabled = true;
+
     private transient Set<Block> customBlockCache = new HashSet<>();
 
     public static HoldAttackConfig load() {
         HoldAttackConfig config = new HoldAttackConfig();
+        String rawJson = null;
         if (Files.exists(CONFIG_PATH)) {
             try {
-                String json = Files.readString(CONFIG_PATH);
-                HoldAttackConfig loaded = GSON.fromJson(json, HoldAttackConfig.class);
+                rawJson = Files.readString(CONFIG_PATH);
+                HoldAttackConfig loaded = GSON.fromJson(rawJson, HoldAttackConfig.class);
                 if (loaded != null) {
                     config = loaded;
                 }
             } catch (Exception ignored) {
             }
         }
+        if (rawJson == null || !rawJson.contains("\"autoExperiments\"")) {
+            migrateLegacyAutoExperiments(config);
+        }
         config.sanitize();
         config.save();
         return config;
+    }
+
+    private static void migrateLegacyAutoExperiments(HoldAttackConfig config) {
+        Path legacyPath = FabricLoader.getInstance().getConfigDir().resolve("autoexperiments.json");
+        if (!Files.exists(legacyPath)) {
+            return;
+        }
+        try {
+            JsonObject obj = JsonParser.parseString(Files.readString(legacyPath)).getAsJsonObject();
+            if (obj.has("autoExperiments")) config.autoExperiments = obj.get("autoExperiments").getAsBoolean();
+            if (obj.has("autoCloseExperiments")) config.autoCloseExperiments = obj.get("autoCloseExperiments").getAsBoolean();
+            if (obj.has("autoExperimentsDelay")) config.autoExperimentsDelay = obj.get("autoExperimentsDelay").getAsLong();
+            if (obj.has("bazaarTrackerEnabled")) config.bazaarTrackerEnabled = obj.get("bazaarTrackerEnabled").getAsBoolean();
+            if (obj.has("autoForgeEnabled")) config.autoForgeEnabled = obj.get("autoForgeEnabled").getAsBoolean();
+            if (obj.has("autoSellEnabled")) config.autoSellEnabled = obj.get("autoSellEnabled").getAsBoolean();
+        } catch (Exception ignored) {
+        }
     }
 
     public void sanitize() {
@@ -154,6 +185,8 @@ public class HoldAttackConfig {
         if (dojoMasteryPingMs > 350) dojoMasteryPingMs = 350;
         dojoControlLeadTicks = clampAndStep(dojoControlLeadTicks, 0.0, 10.0, 4.0);
         if (dojoForceTrial < 0 || dojoForceTrial > 4) dojoForceTrial = 0;
+
+        autoExperimentsDelay = Math.max(0L, Math.min(2000L, autoExperimentsDelay));
 
         if (customBlocks == null) {
             customBlocks = new ArrayList<>();

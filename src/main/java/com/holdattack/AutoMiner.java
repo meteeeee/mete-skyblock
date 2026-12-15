@@ -55,7 +55,6 @@ public final class AutoMiner {
     private static boolean minerHoldingAttack = false;
     private static boolean minerActiveThisTick = false;
     private static long lastFrameNs = 0L;
-    private static int hudTickCounter = 0;
 
     private static boolean freeLookActive = false;
     private static boolean returningToCamera = false;
@@ -184,7 +183,6 @@ public final class AutoMiner {
         minerActiveThisTick = false;
         yawRemainder = 0.0;
         pitchRemainder = 0.0;
-        hudTickCounter = 0;
         clearCurrentTarget();
     }
 
@@ -204,7 +202,6 @@ public final class AutoMiner {
         preventUnfocusPause = false;
         minerActiveThisTick = false;
         clearCurrentTarget();
-        hudTickCounter = 0;
 
         if (client == null || client.player == null || client.level == null
                 || client.gui.overlay() != null) {
@@ -247,10 +244,19 @@ public final class AutoMiner {
                 || isBlockingScreen(client, cfg) || client.gui.overlay() != null;
     }
 
+    public static String getHudStatus(HoldAttackConfig cfg) {
+        if (cfg == null || !cfg.minerEnabled || !cfg.minerHud || MinerFailsafe.isActive()) {
+            return null;
+        }
+        String status = (currentTarget != null && lastTargetBlock != null)
+                ? "§aMining §e" + describeBlock(lastTargetBlock) + (directMiningThroughBlock ? " §7(Thru)" : "")
+                : "§7Scanning...";
+        return "§bAuto-Miner §7• " + status;
+    }
+
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
         if (isWorldUnavailable(client, cfg)) {
             resetState(client);
-            hudTickCounter = 0;
             return;
         }
 
@@ -479,14 +485,6 @@ public final class AutoMiner {
             releaseAttack(client);
             clearCurrentTarget();
             beginSmoothReturn();
-        }
-
-        if (cfg.minerHud && ++hudTickCounter >= 10) {
-            hudTickCounter = 0;
-            String status = (currentTarget != null && lastTargetBlock != null)
-                    ? "§aMining §e" + describeBlock(lastTargetBlock)
-                    : "§7Scanning...";
-            client.player.sendOverlayMessage(Component.literal("§bAuto-Miner §7• " + status));
         }
 
         if (client.gui.screen() instanceof ChatScreen && !directMiningThroughBlock) {

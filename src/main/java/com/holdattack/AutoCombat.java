@@ -4,7 +4,6 @@ import com.holdattack.dojo.AutoDojo;
 import com.holdattack.mixin.MinecraftAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.network.chat.Component;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -34,7 +33,6 @@ public final class AutoCombat {
 
     private static long lastFrameNs = 0L;
     private static long nextAttackMs = 0L;
-    private static int hudTickCounter = 0;
 
     // Sub-GCD remainder accumulators so high-FPS monitors never stall smooth turns
     private static double yawRemainder = 0.0;
@@ -100,9 +98,18 @@ public final class AutoCombat {
      * Soft stop: clears combat lock and rotates head back to the FreeLook camera
      * at the configured combatReturnSpeed.
      */
+    public static String getHudStatus(HoldAttackConfig cfg) {
+        if (cfg == null || !cfg.combatEnabled || !cfg.combatHud || !combatActiveThisTick) {
+            return null;
+        }
+        String status = (currentTarget != null)
+                ? "§aTargeting §e" + currentTargetLabel
+                : "§7Scanning...";
+        return "§dAuto-Combat §7• " + status;
+    }
+
     public static void softStop(Minecraft client) {
         combatActiveThisTick = false;
-        hudTickCounter = 0;
         if (client == null || client.player == null || client.level == null
                 || client.gui.screen() != null || client.gui.overlay() != null) {
             resetState(client);
@@ -163,7 +170,6 @@ public final class AutoCombat {
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
         if (isWorldUnavailable(client)) {
             resetState(client);
-            hudTickCounter = 0;
             return;
         }
 
@@ -176,7 +182,6 @@ public final class AutoCombat {
 
         if (!canRun(client, cfg)) {
             combatActiveThisTick = false;
-            hudTickCounter = 0;
             if (AutoMiner.isFreeLookActive()) {
                 resetState(client);
             } else {
@@ -238,14 +243,6 @@ public final class AutoCombat {
             engageFreeLook(client, cfg);
         } else {
             beginSmoothReturn();
-        }
-
-        if (cfg.combatHud && ++hudTickCounter >= 10) {
-            hudTickCounter = 0;
-            String status = (currentTarget != null)
-                    ? "§aTargeting §e" + currentTargetLabel
-                    : "§7Scanning...";
-            player.sendOverlayMessage(Component.literal("§dAuto-Combat §7• " + status));
         }
     }
 
