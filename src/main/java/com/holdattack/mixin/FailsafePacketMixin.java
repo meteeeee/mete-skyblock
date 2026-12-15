@@ -1,14 +1,17 @@
 package com.holdattack.mixin;
 
 import com.holdattack.MinerFailsafe;
+import com.holdattack.dojo.AutoDojo;
 import com.metes.autoexperiments.features.shop.AutoSell;
 import com.metes.autoexperiments.util.ItemUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerRotationPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
@@ -115,6 +118,25 @@ public class FailsafePacketMixin {
             return;
         }
         MinerFailsafe.onWorldOrLobbyChange(client, "Server/World transfer");
+        AutoDojo.onWorldChange(client);
+    }
+
+    @Inject(method = "handleBlockUpdate", at = @At("TAIL"))
+    private void holdattack$onBlockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo ci) {
+        Minecraft client = Minecraft.getInstance();
+        if (!client.isSameThread() || packet == null || packet.getPos() == null || packet.getBlockState() == null) {
+            return;
+        }
+        AutoDojo.onBlockUpdate(packet.getPos(), packet.getBlockState());
+    }
+
+    @Inject(method = "handleChunkBlocksUpdate", at = @At("TAIL"))
+    private void holdattack$onChunkBlocksUpdate(ClientboundSectionBlocksUpdatePacket packet, CallbackInfo ci) {
+        Minecraft client = Minecraft.getInstance();
+        if (!client.isSameThread() || packet == null) {
+            return;
+        }
+        packet.runUpdates(AutoDojo::onBlockUpdate);
     }
 
     @Inject(method = "handleSystemChat", at = @At("HEAD"))
@@ -126,5 +148,6 @@ public class FailsafePacketMixin {
         String text = packet.content().getString();
         MinerFailsafe.onSystemChat(client, text);
         AutoSell.INSTANCE.onChatReceived(ItemUtils.strip(text));
+        AutoDojo.onChatMessage(text);
     }
 }

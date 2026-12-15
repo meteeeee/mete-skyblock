@@ -85,6 +85,8 @@ public class HoldAttackConfig {
 
     // Auto-Dojo settings
     public boolean dojoEnabled = false;
+    public boolean dojoForce = true;
+    public boolean dojoForceAutoMove = true;
     public boolean dojoControl = true;
     public boolean dojoMastery = true;
     public boolean dojoDiscipline = true;
@@ -96,7 +98,7 @@ public class HoldAttackConfig {
     public double dojoDisciplineCps = 9.0;
     public int dojoMasteryPingMs = 140;
     public double dojoControlLeadTicks = 4.5;
-    public int dojoForceTrial = 0; // 0 = Auto (Scoreboard), 1..4 = Force Test
+    public int dojoForceTrial = 0; // 0 = Auto (Scoreboard+Chat), 1..5 = Force Test
 
     // SkyBlock Solvers & Automation settings (unified from autoexperiments.json)
     public boolean autoExperiments = true;
@@ -190,7 +192,7 @@ public class HoldAttackConfig {
         if (dojoMasteryPingMs < 0) dojoMasteryPingMs = 0;
         if (dojoMasteryPingMs > 350) dojoMasteryPingMs = 350;
         dojoControlLeadTicks = clampAndStep(dojoControlLeadTicks, 0.0, 10.0, 4.0);
-        if (dojoForceTrial < 0 || dojoForceTrial > 4) dojoForceTrial = 0;
+        if (dojoForceTrial < 0 || dojoForceTrial > 5) dojoForceTrial = 0;
 
         autoExperimentsDelay = Math.max(0L, Math.min(2000L, autoExperimentsDelay));
 

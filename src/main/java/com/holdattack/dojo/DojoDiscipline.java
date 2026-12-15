@@ -3,11 +3,14 @@ package com.holdattack.dojo;
 import com.holdattack.AutoCombat;
 import com.holdattack.AutoMiner;
 import com.holdattack.EntityScanner;
+import com.holdattack.HoldAttackClient;
 import com.holdattack.HoldAttackConfig;
 import com.holdattack.mixin.MinecraftAccessor;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.zombie.Zombie;
@@ -55,6 +58,8 @@ public final class DojoDiscipline {
     private static Tier currentTier = null;
     private static Vec3 currentAimPoint = null;
     private static long nextAttackMs = 0L;
+    private static int lastSwapTick = Integer.MIN_VALUE;
+    private static boolean callbackRegistered = false;
 
     private static boolean freeLookActive = false;
     private static boolean returningToCamera = false;
@@ -62,6 +67,40 @@ public final class DojoDiscipline {
     private static float freeLookPitch = 0.0f;
 
     private DojoDiscipline() {
+    }
+
+    public static void init() {
+        if (callbackRegistered) {
+            return;
+        }
+        callbackRegistered = true;
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            HoldAttackConfig cfg = HoldAttackClient.getConfig();
+            if (cfg == null || !cfg.dojoEnabled || !cfg.dojoDiscipline || cfg.dojoDisciplineAutoHit) {
+                return InteractionResult.PASS;
+            }
+            if (AutoDojo.getActiveTrial() != AutoDojo.Trial.DISCIPLINE || !(entity instanceof Zombie z)) {
+                return InteractionResult.PASS;
+            }
+            Minecraft client = Minecraft.getInstance();
+            if (client.level == null || client.player == null || player != client.player) {
+                return InteractionResult.PASS;
+            }
+            Tier tier = detectZombieTier(client, client.player, z);
+            if (tier == null) {
+                return InteractionResult.PASS;
+            }
+            if (player.getMainHandItem().getItem() == tier.swordItem) {
+                return InteractionResult.PASS;
+            }
+            int slot = AutoDojo.findHotbarSlot(client.player, tier.swordItem);
+            if (slot >= 0) {
+                AutoDojo.selectHotbarSlot(client, client.player, slot);
+                lastSwapTick = client.player.tickCount;
+                return InteractionResult.FAIL; // Block wrong-sword hit and swap first!
+            }
+            return InteractionResult.PASS;
+        });
     }
 
     public static boolean isFreeLookActive() {
@@ -138,6 +177,7 @@ public final class DojoDiscipline {
         currentTier = null;
         currentAimPoint = null;
         nextAttackMs = 0L;
+        lastSwapTick = Integer.MIN_VALUE;
     }
 
     public static void onIdleTick(Minecraft client) {
@@ -205,7 +245,10 @@ public final class DojoDiscipline {
                     currentTarget = best;
                     currentTier = tier;
                     currentAimPoint = computeAimPoint(player.getEyePosition(), best.getBoundingBox());
-                    AutoDojo.selectHotbarSlot(client, player, slot);
+                    if (player.getInventory().getSelectedSlot() != slot) {
+                        AutoDojo.selectHotbarSlot(client, player, slot);
+                        lastSwapTick = player.tickCount;
+                    }
                     engageFreeLook(client, cfg);
                     return;
                 }
@@ -243,7 +286,10 @@ public final class DojoDiscipline {
                 beginSmoothReturn();
                 return;
             }
-            AutoDojo.selectHotbarSlot(client, player, slot);
+            if (player.getInventory().getSelectedSlot() != slot) {
+                AutoDojo.selectHotbarSlot(client, player, slot);
+                lastSwapTick = player.tickCount;
+            }
 
             Vec3 eye = player.getEyePosition();
             double dx = currentAimPoint.x - eye.x;
@@ -263,6 +309,11 @@ public final class DojoDiscipline {
 
             ((MinecraftAccessor) client).invokePick(1.0f);
             ((MinecraftAccessor) client).setMissTime(0);
+
+            // Wait 1 full tick after a hotbar slot swap so Hypixel processes the sword switch before the hit
+            if (player.tickCount <= lastSwapTick) {
+                return;
+            }
 
             // Only attack when raycast hits OUR exact target AND held item is confirmed matching sword
             if (client.hitResult instanceof EntityHitResult ehr

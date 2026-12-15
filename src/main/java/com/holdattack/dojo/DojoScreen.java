@@ -14,7 +14,7 @@ import java.util.function.DoubleFunction;
 
 public class DojoScreen extends Screen {
     private static final int PANEL_WIDTH = 276;
-    private static final int PANEL_HEIGHT = 248;
+    private static final int PANEL_HEIGHT = 262;
 
     private final Screen parent;
     private final HoldAttackConfig config;
@@ -45,9 +45,9 @@ public class DojoScreen extends Screen {
         int w = PANEL_WIDTH - 28; // 248
         int halfW = (w - 4) / 2;
         int y = panelY + 34;
-        int step = 25;
+        int step = 24;
 
-        // Row 1: Master Auto-Dojo + Control
+        // Row 1: Master Auto-Dojo + Force
         this.addRenderableWidget(Button.builder(toggleText("Auto Dojo", config.dojoEnabled), btn -> {
             config.dojoEnabled = !config.dojoEnabled;
             if (!config.dojoEnabled && this.minecraft != null) {
@@ -57,34 +57,51 @@ public class DojoScreen extends Screen {
             config.save();
         }).bounds(x, y, halfW, 20).build());
 
+        this.addRenderableWidget(Button.builder(toggleText("Force", config.dojoForce), btn -> {
+            config.dojoForce = !config.dojoForce;
+            if (!config.dojoForce) {
+                DojoForce.reset();
+            }
+            btn.setMessage(toggleText("Force", config.dojoForce));
+            config.save();
+        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
+        y += step;
+
+        // Row 2: Control + Mastery
         this.addRenderableWidget(Button.builder(toggleText("Control", config.dojoControl), btn -> {
             config.dojoControl = !config.dojoControl;
             btn.setMessage(toggleText("Control", config.dojoControl));
             config.save();
-        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
-        y += step;
+        }).bounds(x, y, halfW, 20).build());
 
-        // Row 2: Mastery + Discipline
         this.addRenderableWidget(Button.builder(toggleText("Mastery", config.dojoMastery), btn -> {
             config.dojoMastery = !config.dojoMastery;
             btn.setMessage(toggleText("Mastery", config.dojoMastery));
             config.save();
-        }).bounds(x, y, halfW, 20).build());
+        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
+        y += step;
 
+        // Row 3: Discipline + Swiftness (Beta)
         this.addRenderableWidget(Button.builder(toggleText("Discipline", config.dojoDiscipline), btn -> {
             config.dojoDiscipline = !config.dojoDiscipline;
             btn.setMessage(toggleText("Discipline", config.dojoDiscipline));
             config.save();
-        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
-        y += step;
+        }).bounds(x, y, halfW, 20).build());
 
-        // Row 3: Swiftness (Beta, default OFF) + Discipline Mode (Full Auto vs Swap Only)
         this.addRenderableWidget(Button.builder(toggleText("Swift(Beta)", config.dojoSwiftness), btn -> {
             config.dojoSwiftness = !config.dojoSwiftness;
             if (!config.dojoSwiftness) {
                 DojoSwiftness.reset();
             }
             btn.setMessage(toggleText("Swift(Beta)", config.dojoSwiftness));
+            config.save();
+        }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
+        y += step;
+
+        // Row 4: Force Move mode + Discipline mode
+        this.addRenderableWidget(Button.builder(forceMoveText(), btn -> {
+            config.dojoForceAutoMove = !config.dojoForceAutoMove;
+            btn.setMessage(forceMoveText());
             config.save();
         }).bounds(x, y, halfW, 20).build());
 
@@ -95,7 +112,7 @@ public class DojoScreen extends Screen {
         }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
-        // Row 4: Discipline FreeLook + Dojo HUD
+        // Row 5: Discipline FreeLook + Dojo HUD
         this.addRenderableWidget(Button.builder(toggleText("Disc FreeLk", config.dojoDisciplineFreeLook), btn -> {
             config.dojoDisciplineFreeLook = !config.dojoDisciplineFreeLook;
             if (!config.dojoDisciplineFreeLook && this.minecraft != null) {
@@ -112,7 +129,7 @@ public class DojoScreen extends Screen {
         }).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
-        // Row 5: Aim Speed + Discipline CPS
+        // Row 6: Aim Speed + Discipline CPS
         this.addRenderableWidget(new ValueSlider(x, y, halfW, 20, 120.0, 720.0, 20.0, config.dojoAimSpeed,
                 val -> val >= 700.0 ? "Aim: Instant" : String.format(Locale.ROOT, "Aim: %.0f°/s", val),
                 val -> config.dojoAimSpeed = val));
@@ -122,7 +139,7 @@ public class DojoScreen extends Screen {
                 val -> config.dojoDisciplineCps = val));
         y += step;
 
-        // Row 6: Mastery Ping Offset + Control Lead Prediction
+        // Row 7: Mastery Ping Offset + Control Lead Prediction
         this.addRenderableWidget(new ValueSlider(x, y, halfW, 20, 0.0, 350.0, 10.0, config.dojoMasteryPingMs,
                 val -> String.format(Locale.ROOT, "Mast Ping: %.0fms", val),
                 val -> config.dojoMasteryPingMs = (int) Math.round(val)));
@@ -132,9 +149,9 @@ public class DojoScreen extends Screen {
                 val -> config.dojoControlLeadTicks = val));
         y += step;
 
-        // Row 7: Trial Detect / Singleplayer Force-Test selector
+        // Row 8: Trial Detect / Singleplayer Force-Test selector
         this.addRenderableWidget(Button.builder(forceModeText(), btn -> {
-            config.dojoForceTrial = (config.dojoForceTrial + 1) % 5;
+            config.dojoForceTrial = (config.dojoForceTrial + 1) % 6;
             btn.setMessage(forceModeText());
             config.save();
         }).bounds(x, y + 2, w, 20).build());
@@ -185,17 +202,22 @@ public class DojoScreen extends Screen {
         return Component.literal(label + ": " + (state ? "§aON" : "§cOFF"));
     }
 
+    private Component forceMoveText() {
+        return Component.literal("Force Move: " + (config.dojoForceAutoMove ? "§aAuto" : "§eAim Only"));
+    }
+
     private Component discModeText() {
         return Component.literal("Disc: " + (config.dojoDisciplineAutoHit ? "§aFull Auto" : "§eSwap Only"));
     }
 
     private Component forceModeText() {
         String label = switch (config.dojoForceTrial) {
-            case 1 -> "§dForce Test: Control";
-            case 2 -> "§dForce Test: Mastery";
-            case 3 -> "§dForce Test: Discipline";
-            case 4 -> "§dForce Test: Swiftness";
-            default -> "§bTrial Detect: Auto (Scoreboard)";
+            case 1 -> "§dForce Test: Force";
+            case 2 -> "§dForce Test: Control";
+            case 3 -> "§dForce Test: Mastery";
+            case 4 -> "§dForce Test: Discipline";
+            case 5 -> "§dForce Test: Swiftness";
+            default -> "§bTrial Detect: Auto (Board+Chat)";
         };
         return Component.literal(label);
     }

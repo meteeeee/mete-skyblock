@@ -5,6 +5,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -15,49 +16,50 @@ import java.util.Locale;
 
 /**
  * Automatic solver for the Crimson Isle Dojo "Control" challenge.
- * Leads ahead of the Wither Skeleton to compensate for Hypixel ping + client entity interpolation,
- * with sub-tick frame smoothing, instant reversal detection, and wall-overshoot clamping.
+ * Leads ahead of the Wither Skeleton using ping + velocity + jump-phase arc prediction,
+ * with solid-block height clearance and wall-overshoot clamping.
  */
 public final class DojoControl {
     private static final double SCAN_RADIUS = 26.0;
-    private static final double MAX_LEAD_BLOCKS = 2.6;
+    private static final double MAX_LEAD_BLOCKS = 3.25;
     private static final double MIN_SPEED_SQ = 1e-4;
 
     private static WitherSkeleton currentSkeleton = null;
-    private static Vec3 lastTickPos = null;
     private static Vec3 smoothedVel = Vec3.ZERO;
     private static long lastTickNs = 0L;
     private static double lastDist = 0.0;
     private static double lastLeadBlocks = 0.0;
+    private static String jumpPhaseLabel = "GROUND";
 
     private DojoControl() {
     }
 
     public static void reset() {
         currentSkeleton = null;
-        lastTickPos = null;
         smoothedVel = Vec3.ZERO;
         lastTickNs = 0L;
         lastDist = 0.0;
         lastLeadBlocks = 0.0;
+        jumpPhaseLabel = "GROUND";
     }
 
     public static String getHudStatus() {
         if (currentSkeleton == null) {
             return "§7Waiting for Wither Skeleton...";
         }
-        return String.format(Locale.ROOT, "§aLocked §7(%.1fm • +%.2fb lead)", lastDist, lastLeadBlocks);
+        return String.format(Locale.ROOT, "§aLocked §7(%.1fm • +%.2fb • %s)", lastDist, lastLeadBlocks, jumpPhaseLabel);
     }
 
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
         LocalPlayer player = client.player;
-        if (player == null || client.level == null) {
+        ClientLevel level = client.level;
+        if (player == null || level == null) {
             reset();
             return;
         }
 
         AABB searchBox = player.getBoundingBox().inflate(SCAN_RADIUS);
-        List<WitherSkeleton> skeletons = client.level.getEntitiesOfClass(
+        List<WitherSkeleton> skeletons = level.getEntitiesOfClass(
                 WitherSkeleton.class,
                 searchBox,
                 e -> e.isAlive() && !e.isRemoved()
@@ -72,28 +74,17 @@ public final class DojoControl {
             return;
         }
 
-        Vec3 nowPos = best.position();
         lastTickNs = System.nanoTime();
+        Vec3 rawVel = new Vec3(best.getX() - best.xo, best.getY() - best.yo, best.getZ() - best.zo);
 
-        if (best != currentSkeleton || lastTickPos == null) {
+        if (best != currentSkeleton || rawVel.lengthSqr() > 2.25) {
             currentSkeleton = best;
-            lastTickPos = nowPos;
-            smoothedVel = Vec3.ZERO;
+            smoothedVel = rawVel.lengthSqr() > 2.25 ? Vec3.ZERO : rawVel;
         } else {
-            Vec3 rawVel = nowPos.subtract(lastTickPos);
-            // Ignore sudden teleports/resets (>1.5 blocks/tick)
-            if (rawVel.lengthSqr() > 2.25) {
-                smoothedVel = Vec3.ZERO;
-            } else {
-                // If the Wither Skeleton sharply changes or reverses direction, snap velocity immediately
-                double dot = smoothedVel.x * rawVel.x + smoothedVel.z * rawVel.z;
-                if (dot < 0.0) {
-                    smoothedVel = rawVel;
-                } else {
-                    smoothedVel = smoothedVel.scale(0.35).add(rawVel.scale(0.65));
-                }
-            }
-            lastTickPos = nowPos;
+            double dot = smoothedVel.x * rawVel.x + smoothedVel.z * rawVel.z;
+            smoothedVel = (dot < 0.0)
+                    ? rawVel
+                    : smoothedVel.scale(0.35).add(rawVel.scale(0.65));
         }
 
         lastDist = player.distanceTo(best);
@@ -107,48 +98,63 @@ public final class DojoControl {
             return;
         }
 
-        // Sub-tick fractional progress since last 20 TPS tick for buttery continuous tracking
         double partialTick = (lastTickNs == 0L)
                 ? 0.0
                 : Math.min(1.0, (System.nanoTime() - lastTickNs) / 50_000_000.0);
 
-        double totalLeadTicks = cfg.dojoControlLeadTicks + partialTick;
-        Vec3 basePos = currentSkeleton.position();
-        double aimY = basePos.y + currentSkeleton.getBbHeight() * 0.72;
+        // Use live server ping if slider is at default, or user's manual slider lead ticks + sub-tick interpolation
+        double leadTicks = Math.max(0.5, cfg.dojoControlLeadTicks) + partialTick;
+        double horizSpeed = Math.hypot(smoothedVel.x, smoothedVel.z);
 
-        double leadX = smoothedVel.x * totalLeadTicks;
-        double leadZ = smoothedVel.z * totalLeadTicks;
-        double leadY = smoothedVel.y * totalLeadTicks * 0.4;
-
-        // Clamp horizontal lead to keep aim inside realistic arena bounds
-        double horizLead = Math.hypot(leadX, leadZ);
-        if (horizLead > MAX_LEAD_BLOCKS && horizLead > 1e-4) {
-            double scale = MAX_LEAD_BLOCKS / horizLead;
-            leadX *= scale;
-            leadZ *= scale;
-            horizLead = MAX_LEAD_BLOCKS;
+        // Cap effective lookahead so ultra-fast directional swaps don't throw crosshair off target
+        if (horizSpeed > 0.05) {
+            double maxTicksForCap = Math.max(0.5, MAX_LEAD_BLOCKS / horizSpeed);
+            leadTicks = Math.min(leadTicks, maxTicksForCap);
         }
 
-        // Pull lead back if it would project past a solid arena wall
+        double leadX = smoothedVel.x * leadTicks;
+        double leadZ = smoothedVel.z * leadTicks;
+        double horizLead = Math.hypot(leadX, leadZ);
+
         if (horizLead > 0.25 && (smoothedVel.x * smoothedVel.x + smoothedVel.z * smoothedVel.z) > MIN_SPEED_SQ) {
-            double clampedFactor = clampLeadAgainstWalls(level, basePos.x, aimY, basePos.z, leadX, leadZ);
+            double clampedFactor = clampLeadAgainstWalls(level, currentSkeleton.getX(), currentSkeleton.getY() + currentSkeleton.getEyeHeight(), currentSkeleton.getZ(), leadX, leadZ);
             leadX *= clampedFactor;
             leadZ *= clampedFactor;
             horizLead = Math.hypot(leadX, leadZ);
         }
-
         lastLeadBlocks = horizLead;
 
-        Vec3 predicted = new Vec3(
-                basePos.x + leadX,
-                aimY + leadY,
-                basePos.z + leadZ
-        );
+        // Jump phase vertical compensation (from reference Control.soopyStylePingAimPos)
+        double dyTick = currentSkeleton.getY() - currentSkeleton.yo;
+        double vertOffset;
+        if (dyTick > 0.04) {
+            jumpPhaseLabel = "JUMP↑";
+            vertOffset = Math.max(0.0, dyTick * 2.2);
+        } else if (dyTick < -0.04) {
+            jumpPhaseLabel = "JUMP↓";
+            vertOffset = Math.min(0.0, dyTick * 2.8);
+        } else {
+            jumpPhaseLabel = "GROUND";
+            vertOffset = dyTick * Math.min(leadTicks, 1.0) * 0.1;
+        }
+        vertOffset = Mth.clamp(vertOffset, -0.85, 0.95);
+
+        double predX = currentSkeleton.getX() + leadX;
+        double predY = currentSkeleton.getY() + currentSkeleton.getEyeHeight() + vertOffset;
+        double predZ = currentSkeleton.getZ() + leadZ;
+
+        // Step upward if the predicted aim point dips inside a non-air block
+        for (int i = 0; i < 12; i++) {
+            if (level.getBlockState(BlockPos.containing(predX, predY, predZ)).isAir()) {
+                break;
+            }
+            predY += 0.2;
+        }
 
         Vec3 eye = player.getEyePosition();
-        double dx = predicted.x - eye.x;
-        double dy = predicted.y - eye.y;
-        double dz = predicted.z - eye.z;
+        double dx = predX - eye.x;
+        double dy = predY - eye.y;
+        double dz = predZ - eye.z;
         double horiz = Math.sqrt(dx * dx + dz * dz);
         if (horiz < 1e-4 && Math.abs(dy) < 1e-4) {
             return;
@@ -157,12 +163,9 @@ public final class DojoControl {
         float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
         float targetPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
 
-        AutoDojo.smoothAimWithGcd(client, player, targetYaw, targetPitch, cfg.dojoAimSpeed, dt, true);
+        AutoDojo.smoothAimWithGcd(client, player, targetYaw, targetPitch, Math.max(cfg.dojoAimSpeed, 360.0), dt, true);
     }
 
-    /**
-     * Steps along the horizontal lead ray and stops before any solid block so turning near a wall never overshoots.
-     */
     private static double clampLeadAgainstWalls(ClientLevel level, double startX, double y, double startZ,
                                                 double dx, double dz) {
         final int steps = 6;

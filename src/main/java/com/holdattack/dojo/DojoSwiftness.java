@@ -2,11 +2,13 @@ package com.holdattack.dojo;
 
 import com.holdattack.HoldAttackConfig;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashSet;
@@ -17,17 +19,35 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Experimental solver for the Crimson Isle Dojo "Swiftness" parkour trial.
- * Disabled by default (zero CPU/movement impact unless explicitly toggled ON).
- * Tracks newly spawned wool blocks, steers smoothly toward the freshest reachable block,
- * and applies clean KeyboardInput movement overrides so WASD keys never stick.
+ * Automatic solver for the Crimson Isle Dojo "Swiftness" parkour trial.
+ * Captures lime wool spawns straight from block update packets,
+ * ignores the initial underfoot pad at startup, brakes on landing to prevent sliding off,
+ * and supports Sneak-tap to pause/resume cleanly.
  */
 public final class DojoSwiftness {
     private static final int SCAN_RADIUS = 8;
     private static final Set<Block> ALL_WOOL = new HashSet<>(Blocks.WOOL.asList());
 
-    private static final Map<BlockPos, Long> WOOL_FIRST_SEEN = new LinkedHashMap<>();
+    private static final class WoolEntry {
+        long seenMs;
+        long seq;
+
+        WoolEntry(long seenMs, long seq) {
+            this.seenMs = seenMs;
+            this.seq = seq;
+        }
+    }
+
+    private static final Map<BlockPos, WoolEntry> WOOL_MAP = new LinkedHashMap<>();
+    private static long nextSeq = 1L;
+    private static boolean active = false;
+    private static boolean paused = false;
+    private static BlockPos startupIgnoredBlock = null;
+    private static int startupIgnoreUntilTick = -1;
     private static BlockPos targetBlock = null;
+    private static boolean wasAirborne = false;
+    private static int postJumpBrakeTicks = 0;
+
     private static AutoDojo.MoveOverride moveOverride = AutoDojo.MoveOverride.NONE;
     private static boolean overrideActive = false;
 
@@ -35,8 +55,15 @@ public final class DojoSwiftness {
     }
 
     public static void reset() {
-        WOOL_FIRST_SEEN.clear();
+        WOOL_MAP.clear();
+        nextSeq = 1L;
+        active = false;
+        paused = false;
+        startupIgnoredBlock = null;
+        startupIgnoreUntilTick = -1;
         targetBlock = null;
+        wasAirborne = false;
+        postJumpBrakeTicks = 0;
         moveOverride = AutoDojo.MoveOverride.NONE;
         overrideActive = false;
     }
@@ -50,6 +77,9 @@ public final class DojoSwiftness {
     }
 
     public static String getHudStatus() {
+        if (paused) {
+            return "§cPAUSED §7(Sneak to resume)";
+        }
         if (targetBlock == null) {
             return "§7Waiting for next wool...";
         }
@@ -57,10 +87,71 @@ public final class DojoSwiftness {
                 targetBlock.getX(), targetBlock.getY(), targetBlock.getZ());
     }
 
+    public static void onBlockUpdate(BlockPos pos, BlockState state) {
+        if (pos == null || state == null) {
+            return;
+        }
+        Block b = state.getBlock();
+        if (!isSwiftnessWool(b)) {
+            WOOL_MAP.remove(pos);
+            if (pos.equals(targetBlock)) {
+                targetBlock = null;
+            }
+            return;
+        }
+        long now = System.currentTimeMillis();
+        BlockPos imm = pos.immutable();
+        if (b == Blocks.WOOL.lime()) {
+            // Prioritize lime spawns immediately on arrival
+            WOOL_MAP.put(imm, new WoolEntry(now, nextSeq++));
+        } else {
+            WOOL_MAP.putIfAbsent(imm, new WoolEntry(now, nextSeq++));
+        }
+    }
+
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
         LocalPlayer player = client.player;
-        if (player == null || client.level == null) {
+        ClientLevel level = client.level;
+        if (player == null || level == null) {
             reset();
+            return;
+        }
+
+        if (!active) {
+            active = true;
+            paused = false;
+            wasAirborne = false;
+            postJumpBrakeTicks = 0;
+            BlockPos standing = player.blockPosition().below();
+            startupIgnoredBlock = isSwiftnessWool(level.getBlockState(standing).getBlock()) ? standing.immutable() : null;
+            startupIgnoreUntilTick = player.tickCount + 100;
+        }
+
+        if (AutoDojo.consumeSneakTap()) {
+            paused = !paused;
+            if (paused) {
+                overrideActive = false;
+                moveOverride = AutoDojo.MoveOverride.NONE;
+                return;
+            }
+        }
+        if (paused) {
+            overrideActive = false;
+            moveOverride = AutoDojo.MoveOverride.NONE;
+            return;
+        }
+
+        if (!player.onGround()) {
+            wasAirborne = true;
+        } else if (wasAirborne) {
+            wasAirborne = false;
+            postJumpBrakeTicks = 2;
+        }
+
+        if (postJumpBrakeTicks > 0) {
+            postJumpBrakeTicks--;
+            overrideActive = true;
+            moveOverride = new AutoDojo.MoveOverride(false, false, false, false, false, true, false);
             return;
         }
 
@@ -68,11 +159,10 @@ public final class DojoSwiftness {
         BlockPos feet = player.blockPosition();
         BlockPos standing = feet.below();
 
-        // Update tracked wool timestamps
-        Iterator<Map.Entry<BlockPos, Long>> it = WOOL_FIRST_SEEN.entrySet().iterator();
+        Iterator<Map.Entry<BlockPos, WoolEntry>> it = WOOL_MAP.entrySet().iterator();
         while (it.hasNext()) {
             BlockPos pos = it.next().getKey();
-            if (!isSwiftnessWool(client.level.getBlockState(pos).getBlock())) {
+            if (!isSwiftnessWool(level.getBlockState(pos).getBlock())) {
                 it.remove();
             }
         }
@@ -82,28 +172,30 @@ public final class DojoSwiftness {
             for (int dy = -2; dy <= 2; dy++) {
                 for (int dz = -SCAN_RADIUS; dz <= SCAN_RADIUS; dz++) {
                     cursor.set(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz);
-                    Block b = client.level.getBlockState(cursor).getBlock();
-                    if (isSwiftnessWool(b) && !WOOL_FIRST_SEEN.containsKey(cursor)) {
-                        WOOL_FIRST_SEEN.put(cursor.immutable(), now);
+                    Block b = level.getBlockState(cursor).getBlock();
+                    if (isSwiftnessWool(b) && !WOOL_MAP.containsKey(cursor)) {
+                        WOOL_MAP.put(cursor.immutable(), new WoolEntry(now, nextSeq++));
                     }
                 }
             }
         }
 
-        long standingSeen = WOOL_FIRST_SEEN.getOrDefault(standing, 0L);
+        WoolEntry standingEntry = WOOL_MAP.get(standing);
+        long standingSeq = (standingEntry != null) ? standingEntry.seq : 0L;
 
-        // Pick the newest reachable wool block (preferring Lime/Green/White over Yellow/Red)
         BlockPos best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
 
-        for (Map.Entry<BlockPos, Long> entry : WOOL_FIRST_SEEN.entrySet()) {
+        for (Map.Entry<BlockPos, WoolEntry> entry : WOOL_MAP.entrySet()) {
             BlockPos pos = entry.getKey();
             if (pos.equals(standing)) {
                 continue;
             }
-            // Must have 2 air blocks headroom above the landing wool
-            if (!client.level.getBlockState(pos.above()).isAir()
-                    || !client.level.getBlockState(pos.above(2)).isAir()) {
+            if (startupIgnoredBlock != null && player.tickCount < startupIgnoreUntilTick && pos.equals(startupIgnoredBlock)) {
+                continue;
+            }
+            if (!level.getBlockState(pos.above()).isAir()
+                    || !level.getBlockState(pos.above(2)).isAir()) {
                 continue;
             }
 
@@ -112,18 +204,15 @@ public final class DojoSwiftness {
             double horiz = Math.hypot(dx, dz);
             int dy = pos.getY() - standing.getY();
 
-            // Reachable jump/walk envelope
             if (horiz < 0.85 || horiz > 4.4 || dy > 1 || dy < -2) {
                 continue;
             }
 
-            Block b = client.level.getBlockState(pos).getBlock();
-            double freshnessBonus = colorFreshnessBonus(b);
-            long seenAt = entry.getValue();
-            // Newer spawn time gets a strong bonus so we always follow the advancing path forward
-            double recencyScore = (seenAt - standingSeen) * 0.01;
-            double keepBonus = pos.equals(targetBlock) ? 3.0 : 0.0;
-            double score = freshnessBonus + recencyScore + keepBonus - Math.abs(horiz - 2.3) * 0.5;
+            Block b = level.getBlockState(pos).getBlock();
+            double colorBonus = colorFreshnessBonus(b);
+            double seqBonus = (entry.getValue().seq - standingSeq) * 6.0;
+            double keepBonus = pos.equals(targetBlock) ? 3.5 : 0.0;
+            double score = colorBonus + seqBonus + keepBonus - Math.abs(horiz - 2.3) * 0.5;
 
             if (score > bestScore) {
                 bestScore = score;
@@ -134,7 +223,6 @@ public final class DojoSwiftness {
         targetBlock = best;
 
         if (targetBlock == null) {
-            // Stay safely centered on current block while waiting for next wool to spawn
             overrideActive = false;
             moveOverride = AutoDojo.MoveOverride.NONE;
             return;
@@ -145,29 +233,31 @@ public final class DojoSwiftness {
         double dz = targetCenter.z - player.getZ();
         double horizDist = Math.hypot(dx, dz);
 
-        if (horizDist < 0.32) {
+        if (horizDist < 0.28) {
             overrideActive = false;
             moveOverride = AutoDojo.MoveOverride.NONE;
             return;
         }
 
-        // Check if there is a gap right in front of the player along the direction to the target
+        float desiredYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float yawErr = Math.abs(Mth.wrapDegrees(desiredYaw - player.getYRot()));
+
         double stepX = dx / horizDist;
         double stepZ = dz / horizDist;
         BlockPos aheadFeet = BlockPos.containing(player.getX() + stepX * 0.72, player.getY() - 0.5, player.getZ() + stepZ * 0.72);
-        boolean gapAhead = client.level.getBlockState(aheadFeet).isAir();
+        boolean gapAhead = level.getBlockState(aheadFeet).isAir();
         boolean stepUp = targetBlock.getY() > standing.getY();
 
-        boolean shouldJump = player.onGround() && (gapAhead || (stepUp && horizDist < 2.2));
-        boolean shouldSprint = horizDist > 1.75;
+        boolean shouldJump = yawErr <= 18.0f && player.onGround() && (gapAhead || (stepUp && horizDist < 2.2));
+        boolean shouldSprint = yawErr <= 22.0f && horizDist > 1.75;
 
         overrideActive = true;
-        moveOverride = new AutoDojo.MoveOverride(true, false, false, false, shouldJump, shouldSprint);
+        moveOverride = new AutoDojo.MoveOverride(yawErr <= 45.0f, false, false, false, shouldJump, false, shouldSprint);
     }
 
     public static void onFrame(Minecraft client, HoldAttackConfig cfg, float dt) {
         LocalPlayer player = client.player;
-        if (player == null || targetBlock == null) {
+        if (player == null || targetBlock == null || paused) {
             return;
         }
         double dx = (targetBlock.getX() + 0.5) - player.getX();
@@ -178,7 +268,7 @@ public final class DojoSwiftness {
 
         float desiredYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
         float desiredPitch = Mth.clamp(player.getXRot(), -15.0f, 35.0f);
-        AutoDojo.smoothAimWithGcd(client, player, desiredYaw, desiredPitch, Math.max(cfg.dojoAimSpeed, 360.0), dt, true);
+        AutoDojo.smoothAimWithGcd(client, player, desiredYaw, desiredPitch, Math.max(cfg.dojoAimSpeed, 420.0), dt, true);
     }
 
     private static boolean isSwiftnessWool(Block b) {
@@ -187,14 +277,14 @@ public final class DojoSwiftness {
 
     private static double colorFreshnessBonus(Block b) {
         if (b == Blocks.WOOL.lime() || b == Blocks.WOOL.green() || b == Blocks.WOOL.white()) {
-            return 25.0;
+            return 28.0;
         }
         if (b == Blocks.WOOL.yellow()) {
-            return 10.0;
+            return 8.0;
         }
         if (b == Blocks.WOOL.red()) {
-            return -10.0;
+            return -12.0;
         }
-        return 12.0;
+        return 10.0;
     }
 }

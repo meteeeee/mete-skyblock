@@ -20,7 +20,9 @@ public abstract class KeyboardInputMixin extends ClientInput {
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void holdattack$applyFreeLookMovementFix(CallbackInfo ci) {
-        // 1. Swiftness Dojo movement override (only active when Dojo + Swiftness are ON and in trial)
+        AutoDojo.observeRawSneak(this.keyPresses.shift());
+
+        // 1. Auto-Dojo movement override (Force / Swiftness when ON and in trial)
         if (AutoDojo.hasMovementOverride()) {
             AutoDojo.MoveOverride ov = AutoDojo.getMoveOverride();
             this.keyPresses = new Input(
@@ -29,7 +31,7 @@ public abstract class KeyboardInputMixin extends ClientInput {
                     ov.left(),
                     ov.right(),
                     ov.jump(),
-                    false,
+                    ov.sneak(),
                     ov.sprint()
             );
             float ovLeft = (ov.left() ? 1.0f : 0.0f) - (ov.right() ? 1.0f : 0.0f);

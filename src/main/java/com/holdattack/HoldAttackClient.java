@@ -1,6 +1,7 @@
 package com.holdattack;
 
 import com.holdattack.dojo.AutoDojo;
+import com.holdattack.dojo.DojoDiscipline;
 import com.holdattack.mixin.MinecraftAccessor;
 import com.metes.autoexperiments.config.Config;
 import com.metes.autoexperiments.config.KeybindHandler;
@@ -41,6 +42,7 @@ public class HoldAttackClient implements ClientModInitializer {
         config = HoldAttackConfig.load();
         Config.INSTANCE.init(FabricLoader.getInstance().getConfigDir());
         KeybindHandler.INSTANCE.registerKeybinds();
+        DojoDiscipline.init();
         StatusHud.register();
 
         menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(

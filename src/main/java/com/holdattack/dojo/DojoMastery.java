@@ -6,9 +6,11 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Iterator;
@@ -18,31 +20,34 @@ import java.util.Map;
 
 /**
  * Automatic solver for the Crimson Isle Dojo "Mastery" challenge.
- * Scans Lime -> Yellow -> Red wool blocks, computes exact ballistic bow arc,
- * and releases with configurable ping compensation so arrows land on Red.
+ * Captures wool state transitions directly from block update packets (3000ms Yellow->Red window),
+ * waits cleanly after hotbar swaps, computes exact ballistic bow arc,
+ * and releases with ping + flight-time compensation so arrows land on Red.
  */
 public final class DojoMastery {
     private static final int SCAN_HORIZ_RADIUS = 18;
     private static final int SCAN_BELOW = 1;
     private static final int SCAN_ABOVE = 10;
 
-    // Approximate Hypixel Mastery phase timings (ms)
-    private static final long YELLOW_TO_RED_MS = 1950L;
-    private static final long LIME_PRECHARGE_MS = 1800L;
+    // Exact Hypixel Mastery Yellow -> Red countdown (verified against reference Mastery.kt)
+    private static final long YELLOW_TO_RED_MS = 3000L;
+    private static final long ESTIMATED_YELLOW_REMAINING_MS = 2200L;
+    private static final long LIME_PRECHARGE_MS = 1600L;
     private static final long SHOT_IGNORE_MS = 1400L;
-    private static final int MIN_RED_CHARGE_TICKS = 15;
-    private static final int FULL_CHARGE_TICKS = 20;
+    private static final int MIN_RED_CHARGE_TICKS = 14;
 
     private static final class TrackedWool {
         final BlockPos pos;
         int stage; // 0 = Lime, 1 = Yellow, 2 = Red
         long stageChangedMs;
+        long turnsRedAtMs;
         long ignoreUntilMs;
 
-        TrackedWool(BlockPos pos, int stage, long now) {
+        TrackedWool(BlockPos pos, int stage, long now, long turnsRedAtMs) {
             this.pos = pos;
             this.stage = stage;
             this.stageChangedMs = now;
+            this.turnsRedAtMs = turnsRedAtMs;
             this.ignoreUntilMs = 0L;
         }
     }
@@ -51,9 +56,10 @@ public final class DojoMastery {
     private static TrackedWool currentTarget = null;
     private static boolean holdingDraw = false;
     private static long lastReleaseMs = 0L;
+    private static int lastSwapTick = Integer.MIN_VALUE;
     private static float computedYaw = 0.0f;
     private static float computedPitch = 0.0f;
-    private static double computedFlightMs = 200.0;
+    private static double computedFlightMs = 170.0;
     private static int fullScanCooldown = 0;
 
     private DojoMastery() {
@@ -68,6 +74,7 @@ public final class DojoMastery {
         TRACKED.clear();
         currentTarget = null;
         lastReleaseMs = 0L;
+        lastSwapTick = Integer.MIN_VALUE;
         fullScanCooldown = 0;
     }
 
@@ -87,7 +94,49 @@ public final class DojoMastery {
             case 1 -> "§eYELLOW";
             default -> "§aLIME";
         };
-        return stageName + String.format(Locale.ROOT, " §7• flight %.0fms", computedFlightMs);
+        long untilRed = Math.max(0L, currentTarget.turnsRedAtMs - System.currentTimeMillis());
+        return stageName + String.format(Locale.ROOT, " §7• red %dms • flight %.0fms", untilRed, computedFlightMs);
+    }
+
+    /**
+     * Packet-level block update listener for instant, drift-free 3000ms Yellow->Red timing.
+     */
+    public static void onBlockUpdate(BlockPos pos, BlockState state) {
+        if (pos == null || state == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Block block = state.getBlock();
+        int stage = woolStage(block);
+        if (stage < 0) {
+            TRACKED.remove(pos);
+            if (currentTarget != null && currentTarget.pos.equals(pos)) {
+                currentTarget = null;
+            }
+            return;
+        }
+
+        BlockPos imm = pos.immutable();
+        TrackedWool existing = TRACKED.get(imm);
+        if (existing == null) {
+            long redAt = switch (stage) {
+                case 2 -> now;
+                case 1 -> now + YELLOW_TO_RED_MS;
+                default -> now + YELLOW_TO_RED_MS + LIME_PRECHARGE_MS;
+            };
+            TRACKED.put(imm, new TrackedWool(imm, stage, now, redAt));
+        } else if (existing.stage != stage) {
+            existing.stage = stage;
+            existing.stageChangedMs = now;
+            if (stage == 1) {
+                existing.turnsRedAtMs = now + YELLOW_TO_RED_MS;
+            } else if (stage == 2) {
+                existing.turnsRedAtMs = now;
+                if (now > existing.ignoreUntilMs - 400L) {
+                    existing.ignoreUntilMs = 0L;
+                }
+            }
+        }
     }
 
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
@@ -103,12 +152,20 @@ public final class DojoMastery {
             currentTarget = null;
             return;
         }
-        AutoDojo.selectHotbarSlot(client, player, bowSlot);
+        if (player.getInventory().getSelectedSlot() != bowSlot) {
+            AutoDojo.selectHotbarSlot(client, player, bowSlot);
+            lastSwapTick = player.tickCount;
+            releaseBowKey(client);
+            return;
+        }
+        if (player.tickCount <= lastSwapTick) {
+            return;
+        }
 
         long now = System.currentTimeMillis();
         scanWoolBlocks(client, player, now);
 
-        // Pick highest-urgency target: Red > oldest Yellow > oldest Lime
+        // Pick highest-urgency target: Red > earliest Yellow (smallest turnsRedAtMs) > oldest Lime
         TrackedWool best = null;
         double bestScore = Double.POSITIVE_INFINITY;
         Vec3 eye = player.getEyePosition();
@@ -122,16 +179,15 @@ public final class DojoMastery {
                 continue;
             }
 
-            long ageInStage = now - w.stageChangedMs;
+            long remainingMs = Math.max(-500L, w.turnsRedAtMs - now);
             double stageBase = switch (w.stage) {
-                case 2 -> 0.0;      // Red: urgent!
-                case 1 -> 10000.0;  // Yellow: next up
-                default -> 50000.0; // Lime: pre-aim
+                case 2 -> -2000.0;
+                case 1 -> 0.0;
+                default -> 40000.0;
             };
-            // Older in current stage = lower score (higher priority)
-            double score = stageBase - Math.min(ageInStage, 9000L) + dist * 15.0;
+            double score = stageBase + remainingMs + dist * 12.0;
             if (w == currentTarget && w.stage >= 1) {
-                score -= 250.0; // small hysteresis so we don't flip-flop between two equal yellows
+                score -= 220.0;
             }
 
             if (score < bestScore) {
@@ -147,16 +203,13 @@ public final class DojoMastery {
             return;
         }
 
-        // Compute ballistic angles & flight time for current target
-        updateBallistics(player, Vec3.atCenterOf(currentTarget.pos));
+        updateBallistics(player, targetPoint(currentTarget.pos));
 
-        // Decide whether we should be drawing the bow right now
         long ageMs = now - currentTarget.stageChangedMs;
         boolean shouldDraw = currentTarget.stage >= 1
                 || (currentTarget.stage == 0 && ageMs >= LIME_PRECHARGE_MS);
 
         if (now - lastReleaseMs < 110L) {
-            // Brief 2-tick gap after releasing so vanilla cleanly starts a fresh draw
             releaseBowKey(client);
             return;
         }
@@ -174,9 +227,9 @@ public final class DojoMastery {
             releaseBowKey(client);
         }
 
-        // Release timing check (compensated for arrow flight time + user's Mastery Ping slider)
         if (player.isUsingItem() && player.getUseItem().getItem() == Items.BOW) {
             int drawTicks = player.getTicksUsingItem();
+            float power = BowItem.getPowerForTime(drawTicks);
             double aimError = Math.hypot(
                     Mth.wrapDegrees(computedYaw - player.getYRot()),
                     computedPitch - player.getXRot()
@@ -184,16 +237,13 @@ public final class DojoMastery {
 
             if (aimError <= 4.0) {
                 double totalLeadMs = computedFlightMs + cfg.dojoMasteryPingMs;
+                long timeUntilRedMs = currentTarget.turnsRedAtMs - now;
                 boolean readyToFire = false;
 
-                if (currentTarget.stage == 2 && drawTicks >= MIN_RED_CHARGE_TICKS) {
-                    // Already Red: fire immediately as soon as bow has solid velocity
+                if (currentTarget.stage == 2 && (power >= 1.0f || drawTicks >= MIN_RED_CHARGE_TICKS)) {
                     readyToFire = true;
-                } else if (currentTarget.stage == 1 && drawTicks >= FULL_CHARGE_TICKS) {
-                    // Yellow approaching Red: release so arrow hits right after server flips it Red
-                    if (ageMs + totalLeadMs >= YELLOW_TO_RED_MS) {
-                        readyToFire = true;
-                    }
+                } else if (currentTarget.stage == 1 && power >= 1.0f && timeUntilRedMs <= totalLeadMs) {
+                    readyToFire = true;
                 }
 
                 if (readyToFire) {
@@ -213,8 +263,12 @@ public final class DojoMastery {
             return;
         }
 
-        updateBallistics(player, Vec3.atCenterOf(currentTarget.pos));
-        AutoDojo.smoothAimWithGcd(client, player, computedYaw, computedPitch, cfg.dojoAimSpeed, dt, true);
+        updateBallistics(player, targetPoint(currentTarget.pos));
+        AutoDojo.smoothAimWithGcd(client, player, computedYaw, computedPitch, Math.max(cfg.dojoAimSpeed, 360.0), dt, true);
+    }
+
+    private static Vec3 targetPoint(BlockPos pos) {
+        return new Vec3(pos.getX() + 0.5, pos.getY() + 0.65, pos.getZ() + 0.5);
     }
 
     private static void scanWoolBlocks(Minecraft client, LocalPlayer player, long now) {
@@ -226,7 +280,6 @@ public final class DojoMastery {
         int minZ = base.getZ() - SCAN_HORIZ_RADIUS;
         int maxZ = base.getZ() + SCAN_HORIZ_RADIUS;
 
-        // First prune tracked blocks that vanished or turned non-wool
         Iterator<Map.Entry<BlockPos, TrackedWool>> it = TRACKED.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<BlockPos, TrackedWool> entry = it.next();
@@ -238,9 +291,13 @@ public final class DojoMastery {
                 if (w.stage != stage) {
                     w.stage = stage;
                     w.stageChangedMs = now;
-                    // If block transitioned to Red, clear any old pre-shot cooldown so it can be finished if needed
-                    if (stage == 2 && now > w.ignoreUntilMs - 400L) {
-                        w.ignoreUntilMs = 0L;
+                    if (stage == 1) {
+                        w.turnsRedAtMs = now + YELLOW_TO_RED_MS;
+                    } else if (stage == 2) {
+                        w.turnsRedAtMs = now;
+                        if (now > w.ignoreUntilMs - 400L) {
+                            w.ignoreUntilMs = 0L;
+                        }
                     }
                 }
             }
@@ -249,7 +306,7 @@ public final class DojoMastery {
         if (--fullScanCooldown > 0) {
             return;
         }
-        fullScanCooldown = 3;
+        fullScanCooldown = 4;
 
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int x = minX; x <= maxX; x++) {
@@ -263,7 +320,9 @@ public final class DojoMastery {
                     }
                     if (!TRACKED.containsKey(cursor)) {
                         BlockPos imm = cursor.immutable();
-                        TRACKED.put(imm, new TrackedWool(imm, stage, now));
+                        long redAt = (stage == 2) ? now
+                                : (stage == 1 ? now + ESTIMATED_YELLOW_REMAINING_MS : now + YELLOW_TO_RED_MS + LIME_PRECHARGE_MS);
+                        TRACKED.put(imm, new TrackedWool(imm, stage, now, redAt));
                     }
                 }
             }
@@ -296,18 +355,15 @@ public final class DojoMastery {
 
         computedYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
 
-        // Use full-charge velocity (3.0 blocks/tick) for planning so pitch stays rock-steady while drawing
         int drawTicks = (player.isUsingItem() && player.getUseItem().getItem() == Items.BOW)
                 ? Math.max(player.getTicksUsingItem(), 18)
                 : 20;
-        float f = Math.min(1.0f, drawTicks / 20.0f);
-        float power = Math.min(1.0f, (f * f + f * 2.0f) / 3.0f);
+        float power = BowItem.getPowerForTime(drawTicks);
         double v0 = Math.max(1.2, power * 3.0);
 
         double pitchRad = Math.atan2(dy, Math.max(horiz, 0.001));
         double estTicks = horiz / v0;
 
-        // 4 iterations of exact tick-by-tick drag/gravity refinement converges to <0.05°
         for (int iter = 0; iter < 4; iter++) {
             double cosP = Math.cos(pitchRad);
             double sinP = Math.sin(pitchRad);
