@@ -9,8 +9,10 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -74,6 +76,10 @@ public final class AutoMiner {
 
     public static boolean isDirectMiningThroughBlock() {
         return directMiningThroughBlock;
+    }
+
+    public static boolean isHoldingAttackKey() {
+        return minerHoldingAttack;
     }
 
     public static boolean shouldClearMissTime() {
@@ -433,35 +439,37 @@ public final class AutoMiner {
 
             // Drive direct through-block mining at vanilla 20 TPS tick rate when target is behind another block
             if (cfg.minerThroughBlocks && currentAimPoint != null) {
+                ((MinecraftAccessor) client).invokePick(1.0f);
                 boolean directHitCurrent = client.hitResult instanceof BlockHitResult bhr
                         && client.hitResult.getType() == HitResult.Type.BLOCK
                         && bhr.getBlockPos().equals(currentTarget);
-                if (!directHitCurrent && (currentTargetOccluded || computePlayerAimError(client.player, eyePos, currentAimPoint) <= 18.0)) {
-                    if (computePlayerAimError(client.player, eyePos, currentAimPoint) <= 18.0) {
-                        releaseAttack(client);
-                        directMiningThroughBlock = true;
-                        if (!startedBreakingTarget) {
-                            if (client.gameMode.isDestroying()) {
-                                client.gameMode.stopDestroyBlock();
-                            }
-                            client.gameMode.startDestroyBlock(currentTarget, currentTargetFace);
-                            client.player.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
-                            startedBreakingTarget = true;
-                            if (client.gameMode.isDestroying()) {
-                                wasDestroyingTarget = true;
-                            }
-                        } else {
-                            if (client.gameMode.continueDestroyBlock(currentTarget, currentTargetFace)) {
-                                client.player.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
-                            }
-                            if (client.gameMode.isDestroying()) {
-                                wasDestroyingTarget = true;
-                            }
+                double aimErr = computePlayerAimError(client.player, eyePos, currentAimPoint);
+                boolean shouldDirectMine = !directHitCurrent
+                        && ((currentTargetOccluded && aimErr <= 12.0)
+                                || aimErr <= 3.5
+                                || (directMiningThroughBlock && startedBreakingTarget && aimErr <= 18.0));
+                if (shouldDirectMine) {
+                    releaseAttack(client);
+                    directMiningThroughBlock = true;
+                    if (!startedBreakingTarget) {
+                        if (client.gameMode.isDestroying()) {
+                            client.gameMode.stopDestroyBlock();
+                        }
+                        client.gameMode.startDestroyBlock(currentTarget, currentTargetFace);
+                        swingMiningHand(client.player);
+                        startedBreakingTarget = true;
+                        if (client.gameMode.isDestroying()) {
+                            wasDestroyingTarget = true;
                         }
                     } else {
-                        directMiningThroughBlock = false;
+                        if (client.gameMode.continueDestroyBlock(currentTarget, currentTargetFace)) {
+                            swingMiningHand(client.player);
+                        }
+                        if (client.gameMode.isDestroying()) {
+                            wasDestroyingTarget = true;
+                        }
                     }
-                } else if (directHitCurrent) {
+                } else {
                     directMiningThroughBlock = false;
                 }
             } else {
@@ -564,7 +572,11 @@ public final class AutoMiner {
 
             // If target is behind another block and Thru Blocks is enabled, keep directMiningThroughBlock
             // active (driven at 20 TPS in onTick) instead of holding LMB against the blocking wall.
-            if (cfg.minerThroughBlocks && computePlayerAimError(player, eye, currentAimPoint) <= 18.0) {
+            double aimErr = computePlayerAimError(player, eye, currentAimPoint);
+            if (cfg.minerThroughBlocks
+                    && ((currentTargetOccluded && aimErr <= 12.0)
+                            || aimErr <= 3.5
+                            || (directMiningThroughBlock && startedBreakingTarget && aimErr <= 18.0))) {
                 releaseAttack(client);
                 directMiningThroughBlock = true;
                 return;
@@ -721,6 +733,15 @@ public final class AutoMiner {
             }
         }
         return closestVisible;
+    }
+
+    private static void swingMiningHand(LocalPlayer player) {
+        ItemStack held = player.getItemInHand(InteractionHand.MAIN_HAND);
+        if (held.has(net.minecraft.core.component.DataComponents.PIERCING_WEAPON)) {
+            return;
+        }
+        player.swing(InteractionHand.MAIN_HAND, held.getAttackAnimation(), false);
+        player.connection.send(ServerboundPunchPacket.INSTANCE);
     }
 
     private static Direction closestFace(Vec3 eyePos, Vec3 center) {

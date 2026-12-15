@@ -33,8 +33,15 @@ public class MinecraftClientMixin {
         }
     }
 
+    @Inject(method = "continueAttack", at = @At("HEAD"), cancellable = true)
+    private void holdattack$skipVanillaContinueWhenDirectMining(boolean leftClick, CallbackInfo ci) {
+        if (AutoMiner.isDirectMiningThroughBlock()) {
+            ci.cancel();
+        }
+    }
+
     @ModifyVariable(method = "continueAttack", at = @At("HEAD"), ordinal = 0, argsOnly = true)
     private boolean holdattack$keepMiningWhenUnfocused(boolean leftClick) {
-        return leftClick || AutoMiner.isActivelyMining();
+        return leftClick || AutoMiner.isHoldingAttackKey();
     }
 }
