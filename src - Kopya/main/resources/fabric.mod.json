@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "holdattack",
+  "version": "${version}",
+  "name": "Mete SkyBlock",
+  "description": "Hypixel SkyBlock utilities for Fabric 26.3: HoldAttack, Auto-Miner & Failsafe, FreeLook Combat, Auto-Dojo, Auto-Experiments, Bazaar/Forge Automation, Adjustable Status HUD, and Scrollable Storage Overview (/bp, /ec, /storage).",
+  "authors": [
+    "meteeeee"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.holdattack.HoldAttackClient"
+    ]
+  },
+  "mixins": [
+    "holdattack.mixins.json",
+    "autoexperiments.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

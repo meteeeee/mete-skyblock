@@ -1,0 +1,21 @@
+{
+  "required": true,
+  "package": "com.holdattack.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "CameraMixin",
+    "ClientLevelMixin",
+    "FailsafePacketMixin",
+    "GuiMixin",
+    "HudMixin",
+    "KeyboardInputMixin",
+    "MinecraftAccessor",
+    "MinecraftClientMixin",
+    "MouseHandlerMixin",
+    "MultiPlayerGameModeAccessor",
+    "StorageContainerScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

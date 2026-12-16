@@ -183,6 +183,8 @@ public final class AutoMiner {
         minerActiveThisTick = false;
         GCD_STATE.reset();
         clearCurrentTarget();
+        RECENT_CACHE.clear();
+        STUCK_COOLDOWN.clear();
     }
 
     /**
@@ -234,6 +236,8 @@ public final class AutoMiner {
         minerActiveThisTick = false;
         GCD_STATE.reset();
         clearCurrentTarget();
+        RECENT_CACHE.clear();
+        STUCK_COOLDOWN.clear();
     }
 
     private static boolean isWorldUnavailable(Minecraft client, HoldAttackConfig cfg) {
@@ -262,8 +266,12 @@ public final class AutoMiner {
             }
         }
 
-        if (cfg == null || !cfg.minerEnabled || client.player.isUsingItem()
-                || MinerFailsafe.isActive() || AutoDojo.isActive() || AutoDojo.isFreeLookActive()) {
+        if (AutoDojo.isActive() || AutoDojo.isFreeLookActive()) {
+            resetState(client);
+            return;
+        }
+
+        if (cfg == null || !cfg.minerEnabled || client.player.isUsingItem() || MinerFailsafe.isActive()) {
             softStop(client);
             return;
         }

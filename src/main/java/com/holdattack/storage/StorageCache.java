@@ -68,6 +68,13 @@ public final class StorageCache {
 
     public static synchronized void ensureProfileLoaded(Minecraft client) {
         if (client == null || client.level == null) {
+            if (dirty && activeCacheKey != null) {
+                flushNow(client);
+            }
+            activeCacheKey = null;
+            PAGES.clear();
+            dirty = false;
+            dirtySinceMs = 0L;
             return;
         }
         lastRegistryProvider = client.level.registryAccess();
@@ -84,13 +91,25 @@ public final class StorageCache {
         dirtySinceMs = 0L;
 
         Path path = cachePathForKey(key);
+        boolean migratedFromLegacy = false;
         if (!Files.exists(path) && Files.exists(LEGACY_CACHE_PATH)) {
-            path = LEGACY_CACHE_PATH;
+            loadFromPath(lastRegistryProvider, LEGACY_CACHE_PATH);
+            migratedFromLegacy = true;
+        } else if (Files.exists(path)) {
+            loadFromPath(lastRegistryProvider, path);
         }
-        if (!Files.exists(path)) {
-            return;
+        if (migratedFromLegacy) {
+            if (!PAGES.isEmpty()) {
+                markDirty();
+                flushNow(client);
+            }
+            try {
+                Files.move(LEGACY_CACHE_PATH, CONFIG_DIR.resolve("holdattack_storage.dat.migrated"),
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (Exception e) {
+                LOGGER.warn("Failed to archive legacy storage file {}: {}", LEGACY_CACHE_PATH, e.getMessage());
+            }
         }
-        loadFromPath(lastRegistryProvider, path);
     }
 
     private static void loadFromPath(HolderLookup.Provider provider, Path path) {
@@ -357,6 +376,9 @@ public final class StorageCache {
             serverKey = sanitizeKeyPart(serverData.ip);
         }
         String profileKey = detectSkyBlockProfile(client);
+        if (profileKey.isEmpty() && activeCacheKey != null && activeCacheKey.startsWith(serverKey + "_")) {
+            return activeCacheKey;
+        }
         return profileKey.isEmpty() ? serverKey : (serverKey + "_" + profileKey);
     }
 

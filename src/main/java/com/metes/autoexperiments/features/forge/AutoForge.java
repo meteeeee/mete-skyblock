@@ -178,7 +178,10 @@ public class AutoForge {
     private void processState(Minecraft client, ChestMenu menu, String guiName, long now) {
         switch (state) {
             case CLICKING_BOOK -> {
-                if (guiName.equals("The Forge") && clickOncePerContainer(client, menu, BOOK_SLOT, now)) {
+                if (guiName.equals("The Forge")
+                        && BOOK_SLOT < menu.getContainer().getContainerSize()
+                        && !menu.getContainer().getItem(BOOK_SLOT).isEmpty()
+                        && clickOncePerContainer(client, menu, BOOK_SLOT, now)) {
                     transitionState(ForgeState.WAITING_SELECT_PROCESS, now);
                 }
             }
@@ -188,7 +191,10 @@ public class AutoForge {
                 }
             }
             case CLICKING_FORGING -> {
-                if (guiName.contains("Select Process") && clickOncePerContainer(client, menu, FORGING_SLOT, now)) {
+                if (guiName.contains("Select Process")
+                        && FORGING_SLOT < menu.getContainer().getContainerSize()
+                        && !menu.getContainer().getItem(FORGING_SLOT).isEmpty()
+                        && clickOncePerContainer(client, menu, FORGING_SLOT, now)) {
                     transitionState(ForgeState.WAITING_FORGING_MENU, now);
                 }
             }

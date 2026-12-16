@@ -182,7 +182,7 @@ public final class AutoCombat {
 
         if (!canRun(client, cfg)) {
             combatActiveThisTick = false;
-            if (AutoMiner.isFreeLookActive()) {
+            if (AutoMiner.isFreeLookActive() || AutoDojo.isActive() || AutoDojo.isFreeLookActive()) {
                 resetState(client);
             } else {
                 beginSmoothReturn();
@@ -256,7 +256,7 @@ public final class AutoCombat {
             return;
         }
 
-        if (AutoMiner.isFreeLookActive()) {
+        if (AutoMiner.isFreeLookActive() || AutoDojo.isActive() || AutoDojo.isFreeLookActive()) {
             if (freeLookActive) {
                 resetState(client);
             }
