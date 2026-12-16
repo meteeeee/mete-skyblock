@@ -19,13 +19,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(AbstractContainerScreen.class)
-public abstract class ContainerScreenMixin extends Screen {
+public abstract class StorageContainerScreenMixin extends Screen {
     @Unique
     private StorageOverlayView holdattack$storageView;
     @Unique
     private boolean holdattack$searchWidgetAdded = false;
 
-    protected ContainerScreenMixin(Component title) {
+    protected StorageContainerScreenMixin(Component title) {
         super(title);
     }
 
@@ -41,19 +41,33 @@ public abstract class ContainerScreenMixin extends Screen {
         return this.holdattack$storageView;
     }
 
+    @Unique
+    private void holdattack$syncSearchWidgetState(boolean active) {
+        if (this.holdattack$storageView != null) {
+            this.holdattack$storageView.setSearchActive(this, active);
+        }
+    }
+
     @Inject(method = "init", at = @At("TAIL"))
     private void holdattack$onContainerInit(CallbackInfo ci) {
         this.holdattack$searchWidgetAdded = false;
-        if (((Object) this) instanceof ContainerScreen cs && StorageManager.shouldReplace(cs)) {
+        boolean active = ((Object) this) instanceof ContainerScreen cs && StorageManager.shouldReplace(cs);
+        if (active) {
             this.holdattack$getOrInitView();
+            this.holdattack$syncSearchWidgetState(true);
             StorageManager.onStorageScreenOpened(this.minecraft);
+        } else {
+            this.holdattack$syncSearchWidgetState(false);
         }
     }
 
     @Inject(method = "extractRenderState", at = @At("HEAD"), cancellable = true)
     private void holdattack$extractStorageOverlay(GuiGraphicsExtractor graphics, int mouseX, int mouseY,
                                                   float partialTick, CallbackInfo ci) {
-        if (((Object) this) instanceof ContainerScreen cs && StorageManager.shouldReplace(cs)) {
+        boolean active = ((Object) this) instanceof ContainerScreen cs && StorageManager.shouldReplace(cs);
+        this.holdattack$syncSearchWidgetState(active);
+        if (active) {
+            ContainerScreen cs = (ContainerScreen) (Object) this;
             StorageManager.captureScreen(cs);
             StoragePageSlot activePage = StorageManager.getActivePage(cs);
             StorageOverlayView view = this.holdattack$getOrInitView();
@@ -69,9 +83,12 @@ public abstract class ContainerScreenMixin extends Screen {
         if (((Object) this) instanceof ContainerScreen cs && StorageManager.shouldReplace(cs)) {
             StoragePageSlot activePage = StorageManager.getActivePage(cs);
             StorageOverlayView view = this.holdattack$getOrInitView();
+            this.holdattack$syncSearchWidgetState(true);
             boolean handled = view.mouseClicked(this, this.minecraft, event, doubleClick,
                     activePage, activePage == null, cs.getMenu());
             cir.setReturnValue(handled);
+        } else {
+            this.holdattack$syncSearchWidgetState(false);
         }
     }
 
@@ -108,6 +125,7 @@ public abstract class ContainerScreenMixin extends Screen {
 
     @Inject(method = "removed", at = @At("HEAD"))
     private void holdattack$onRemoved(CallbackInfo ci) {
+        this.holdattack$syncSearchWidgetState(false);
         if (((Object) this) instanceof ContainerScreen cs) {
             StorageManager.captureScreen(cs);
             StorageCache.flushIfDirty(this.minecraft);

@@ -2,7 +2,6 @@ package com.holdattack.storage;
 
 import com.holdattack.HoldAttackClient;
 import com.holdattack.HoldAttackConfig;
-import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.world.inventory.ChestMenu;
@@ -11,7 +10,7 @@ import java.util.Locale;
 
 /**
  * Coordinates when to replace Hypixel's Storage/EC/Backpack ContainerScreens with the scrollable overview,
- * preserves cursor/scroll state during page hops, and handles /bp & /ec command integration.
+ * bridges screen transitions cleanly without releasing/grabbing SDL mouse focus, and handles /bp & /ec commands.
  */
 public final class StorageManager {
     private static final long NAV_TIMEOUT_MS = 1400L;
@@ -20,8 +19,6 @@ public final class StorageManager {
     private static boolean sendingInternalCommand = false;
     private static long navigatingUntilMs = 0L;
     private static StoragePageSlot pendingScrollTarget = null;
-    private static double savedCursorX = -1.0;
-    private static double savedCursorY = -1.0;
 
     private StorageManager() {
     }
@@ -50,10 +47,16 @@ public final class StorageManager {
         return System.currentTimeMillis() <= navigatingUntilMs;
     }
 
+    public static boolean shouldBridgeClose(Minecraft client) {
+        return isNavigating()
+                && client != null
+                && client.player != null
+                && client.level != null
+                && !(client.gui.screen() instanceof StorageOverviewScreen);
+    }
+
     public static void cancelNavigation() {
         navigatingUntilMs = 0L;
-        savedCursorX = -1.0;
-        savedCursorY = -1.0;
     }
 
     public static StoragePageSlot consumePendingScrollTarget() {
@@ -70,8 +73,6 @@ public final class StorageManager {
             return;
         }
         StorageCache.flushIfDirty(client);
-        savedCursorX = client.mouseHandler.xpos();
-        savedCursorY = client.mouseHandler.ypos();
         navigatingUntilMs = System.currentTimeMillis() + NAV_TIMEOUT_MS;
         bypassOverlay = false;
         pendingScrollTarget = target;
@@ -102,9 +103,6 @@ public final class StorageManager {
     }
 
     public static void onStorageScreenOpened(Minecraft client) {
-        if (client != null && isNavigating() && savedCursorX >= 0.0 && savedCursorY >= 0.0) {
-            InputConstants.releaseMouse(client.getWindow(), savedCursorX, savedCursorY);
-        }
         cancelNavigation();
     }
 
@@ -113,12 +111,6 @@ public final class StorageManager {
             return;
         }
         StorageCache.flushIfDirty(client);
-        if (isNavigating() && client.gui.screen() == null) {
-            client.gui.setScreen(new StorageOverviewScreen(null, true));
-            if (savedCursorX >= 0.0 && savedCursorY >= 0.0) {
-                InputConstants.releaseMouse(client.getWindow(), savedCursorX, savedCursorY);
-            }
-        }
     }
 
     /**
@@ -153,7 +145,6 @@ public final class StorageManager {
         }
 
         if (("bp".equals(cmd) || "backpack".equals(cmd)) && parts.length == 1) {
-            // Bare /bp opens Hypixel's Storage overview (which our overlay turns into the scrollable all-pages view)
             bypassOverlay = false;
             pendingScrollTarget = new StoragePageSlot(StoragePageSlot.ENDER_CHEST_COUNT);
             sendCommandDirect(client, "storage");
@@ -187,7 +178,7 @@ public final class StorageManager {
         if (client == null) {
             return;
         }
-        StorageCache.ensureLoaded(client);
+        StorageCache.ensureProfileLoaded(client);
         StorageCache.tickFlush(client);
 
         if (client.gui.screen() instanceof ContainerScreen cs) {

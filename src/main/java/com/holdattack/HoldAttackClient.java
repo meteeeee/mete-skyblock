@@ -47,7 +47,7 @@ public class HoldAttackClient implements ClientModInitializer {
 
         menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.holdattack.menu",
-                InputConstants.KEY_LSHIFT,
+                InputConstants.KEY_RSHIFT,
                 KeyMapping.Category.GAMEPLAY
         ));
 

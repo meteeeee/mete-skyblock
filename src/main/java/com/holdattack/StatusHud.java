@@ -47,7 +47,8 @@ public final class StatusHud {
         if (client == null || client.player == null || client.level == null) {
             return;
         }
-        if (client.gui.hud.isHidden() || client.gui.hud.getDebugOverlay().showDebugScreen()) {
+        if ((client.gui.hud != null && client.gui.hud.isHidden())
+                || (client.debugEntries != null && client.debugEntries.isOverlayVisible())) {
             return;
         }
         if (client.gui.screen() instanceof HudEditorScreen) {
@@ -125,21 +126,21 @@ public final class StatusHud {
             lines.add(new HudLine("§7Clicker: §cOFF", 0xFF4B5266));
         }
 
-        if (cfg.minerEnabled) {
+        if (cfg.minerEnabled && cfg.minerHud) {
             lines.add(new HudLine("§fMiner: §aON §7• " + AutoMiner.getShortDetail(cfg), 0xFF55FFFF));
-        } else if (cfg.hudShowAllModules) {
+        } else if (cfg.minerHud && cfg.hudShowAllModules) {
             lines.add(new HudLine("§7Miner: §cOFF", 0xFF4B5266));
         }
 
-        if (cfg.combatEnabled) {
+        if (cfg.combatEnabled && cfg.combatHud) {
             lines.add(new HudLine("§fCombat: §aON §7• " + AutoCombat.getShortDetail(cfg), 0xFFFF55FF));
-        } else if (cfg.hudShowAllModules) {
+        } else if (cfg.combatHud && cfg.hudShowAllModules) {
             lines.add(new HudLine("§7Combat: §cOFF", 0xFF4B5266));
         }
 
-        if (cfg.dojoEnabled) {
+        if (cfg.dojoEnabled && cfg.dojoHud) {
             lines.add(new HudLine("§fDojo: §aON §7• " + AutoDojo.getShortDetail(cfg), 0xFFFFAA00));
-        } else if (cfg.hudShowAllModules) {
+        } else if (cfg.dojoHud && cfg.hudShowAllModules) {
             lines.add(new HudLine("§7Dojo: §cOFF", 0xFF4B5266));
         }
 

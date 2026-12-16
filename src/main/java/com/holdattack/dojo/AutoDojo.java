@@ -2,6 +2,7 @@ package com.holdattack.dojo;
 
 import com.holdattack.EntityScanner;
 import com.holdattack.HoldAttackConfig;
+import com.holdattack.RotationUtil;
 import com.holdattack.mixin.MultiPlayerGameModeAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -66,9 +67,7 @@ public final class AutoDojo {
     private static boolean lastRawSneak = false;
     private static boolean sneakTapPending = false;
 
-    // Shared sub-GCD remainder accumulators for smooth turns
-    private static double yawRemainder = 0.0;
-    private static double pitchRemainder = 0.0;
+    private static final RotationUtil.GcdState GCD_STATE = new RotationUtil.GcdState();
 
     private AutoDojo() {
     }
@@ -144,16 +143,6 @@ public final class AutoDojo {
         return MoveOverride.NONE;
     }
 
-    public static String getHudStatus(HoldAttackConfig cfg) {
-        if (cfg == null || !cfg.dojoEnabled || !cfg.dojoHud || activeTrial == Trial.NONE) {
-            return null;
-        }
-        String prefix = (cfg.dojoForceTrial > 0)
-                ? "§6Dojo [TEST:" + activeTrial.displayName() + "]"
-                : "§6Auto-Dojo";
-        return prefix + " §7• " + getShortDetail(cfg);
-    }
-
     public static String getShortDetail(HoldAttackConfig cfg) {
         if (activeTrial == Trial.NONE) {
             if (detectedTrial != Trial.NONE) {
@@ -221,8 +210,7 @@ public final class AutoDojo {
         }
         activeTrial = Trial.NONE;
         sneakTapPending = false;
-        yawRemainder = 0.0;
-        pitchRemainder = 0.0;
+        GCD_STATE.reset();
     }
 
     public static void onTick(Minecraft client, HoldAttackConfig cfg) {
@@ -315,8 +303,7 @@ public final class AutoDojo {
         if (prev == Trial.MASTERY) DojoMastery.reset(client);
         if (prev == Trial.DISCIPLINE) DojoDiscipline.softStop(client);
         if (prev == Trial.SWIFTNESS) DojoSwiftness.reset();
-        yawRemainder = 0.0;
-        pitchRemainder = 0.0;
+        GCD_STATE.reset();
     }
 
     private static Trial detectActiveTrial(ClientLevel level) {
@@ -475,47 +462,6 @@ public final class AutoDojo {
             float dt,
             boolean allowInstant
     ) {
-        float dYaw = Mth.wrapDegrees(targetYaw - player.getYRot());
-        float dPitch = Mth.clamp(targetPitch, -90.0f, 90.0f) - player.getXRot();
-        double distDeg = Math.hypot(dYaw, dPitch);
-        if (distDeg < 1e-4) {
-            yawRemainder = 0.0;
-            pitchRemainder = 0.0;
-            return;
-        }
-
-        double stepYaw;
-        double stepPitch;
-        double maxStep = speedDegPerSec * dt;
-
-        if (distDeg <= maxStep || (allowInstant && speedDegPerSec >= 700.0)) {
-            stepYaw = dYaw;
-            stepPitch = dPitch;
-        } else {
-            double scale = maxStep / distDeg;
-            stepYaw = dYaw * scale;
-            stepPitch = dPitch * scale;
-        }
-
-        double sens = client.options.sensitivity().get();
-        double f = sens * 0.6 + 0.2;
-        double gcd = f * f * f * 1.2;
-
-        if (gcd > 1e-6) {
-            double totalYaw = stepYaw + yawRemainder;
-            double totalPitch = stepPitch + pitchRemainder;
-
-            double qYaw = Math.round(totalYaw / gcd) * gcd;
-            double qPitch = Math.round(totalPitch / gcd) * gcd;
-
-            yawRemainder = totalYaw - qYaw;
-            pitchRemainder = totalPitch - qPitch;
-
-            stepYaw = qYaw;
-            stepPitch = qPitch;
-        }
-
-        player.setYRot(player.getYRot() + (float) stepYaw);
-        player.setXRot(Mth.clamp(player.getXRot() + (float) stepPitch, -90.0f, 90.0f));
+        RotationUtil.applySmoothRotationWithGcd(client, player, targetYaw, targetPitch, speedDegPerSec, dt, allowInstant, GCD_STATE);
     }
 }

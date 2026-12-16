@@ -28,6 +28,7 @@ public class AutoForge {
     private static final int MITHRIL_PLATE_SLOT = 16;
     private static final int CONFIRM_SLOT = 31;
     private static final long ACTION_DELAY = 170L;
+    private static final long STAGE_TIMEOUT_MS = 10_000L;
 
     private enum ForgeState {
         IDLE,
@@ -46,6 +47,9 @@ public class AutoForge {
     private int currentSlotIndex = 0;
     private ForgeState state = ForgeState.IDLE;
     private long lastActionTime = 0L;
+    private long stageEnteredAtMs = 0L;
+    private int lastClickedContainerId = -1;
+    private ForgeState lastClickedState = ForgeState.IDLE;
     private Button startButton;
 
     public void onInitScreen(ContainerScreen screen) {
@@ -123,6 +127,11 @@ public class AutoForge {
         }
 
         long now = System.currentTimeMillis();
+        if (stageEnteredAtMs > 0L && now - stageEnteredAtMs > STAGE_TIMEOUT_MS) {
+            ItemUtils.sendChat("§c[AutoForge] Timed out waiting on Forge menu (" + state + "). Stopping.");
+            stopForging();
+            return;
+        }
         if (now - lastActionTime < ACTION_DELAY) {
             return;
         }
@@ -132,43 +141,72 @@ public class AutoForge {
         processState(client, menu, guiName, now);
     }
 
+    private void transitionState(ForgeState next, long now) {
+        this.state = next;
+        this.stageEnteredAtMs = now;
+        this.lastActionTime = now;
+    }
+
+    private boolean clickOncePerContainer(Minecraft client, ChestMenu menu, int slot, long now) {
+        if (lastClickedContainerId == menu.containerId && lastClickedState == state) {
+            return false;
+        }
+        lastClickedContainerId = menu.containerId;
+        lastClickedState = state;
+        ItemUtils.clickSlot(client, menu, slot);
+        lastActionTime = now;
+        return true;
+    }
+
+    private static int findMithrilPlateSlot(ChestMenu menu) {
+        Container container = menu.getContainer();
+        if (MITHRIL_PLATE_SLOT < container.getContainerSize()) {
+            ItemStack candidate = container.getItem(MITHRIL_PLATE_SLOT);
+            if (!candidate.isEmpty() && ItemUtils.getCleanName(candidate).contains("Mithril Plate")) {
+                return MITHRIL_PLATE_SLOT;
+            }
+        }
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            ItemStack stack = container.getItem(i);
+            if (!stack.isEmpty() && ItemUtils.getCleanName(stack).contains("Mithril Plate")) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private void processState(Minecraft client, ChestMenu menu, String guiName, long now) {
         switch (state) {
             case CLICKING_BOOK -> {
-                if (guiName.equals("The Forge")) {
-                    ItemUtils.clickSlot(client, menu, BOOK_SLOT);
-                    state = ForgeState.WAITING_SELECT_PROCESS;
-                    lastActionTime = now;
+                if (guiName.equals("The Forge") && clickOncePerContainer(client, menu, BOOK_SLOT, now)) {
+                    transitionState(ForgeState.WAITING_SELECT_PROCESS, now);
                 }
             }
             case WAITING_SELECT_PROCESS -> {
                 if (guiName.contains("Select Process")) {
-                    state = ForgeState.CLICKING_FORGING;
-                    lastActionTime = now;
+                    transitionState(ForgeState.CLICKING_FORGING, now);
                 }
             }
             case CLICKING_FORGING -> {
-                if (guiName.contains("Select Process")) {
-                    ItemUtils.clickSlot(client, menu, FORGING_SLOT);
-                    state = ForgeState.WAITING_FORGING_MENU;
-                    lastActionTime = now;
+                if (guiName.contains("Select Process") && clickOncePerContainer(client, menu, FORGING_SLOT, now)) {
+                    transitionState(ForgeState.WAITING_FORGING_MENU, now);
                 }
             }
             case WAITING_FORGING_MENU -> {
                 if (!guiName.contains("Select Process") && !guiName.equals("The Forge")) {
-                    state = ForgeState.CLICKING_MITHRIL_PLATE;
-                    lastActionTime = now;
+                    transitionState(ForgeState.CLICKING_MITHRIL_PLATE, now);
                 }
             }
             case CLICKING_MITHRIL_PLATE -> {
-                ItemUtils.clickSlot(client, menu, MITHRIL_PLATE_SLOT);
-                state = ForgeState.WAITING_CONFIRM;
-                lastActionTime = now;
+                int plateSlot = findMithrilPlateSlot(menu);
+                if (plateSlot >= 0 && clickOncePerContainer(client, menu, plateSlot, now)) {
+                    transitionState(ForgeState.WAITING_CONFIRM, now);
+                }
             }
             case WAITING_CONFIRM -> {
                 if (guiName.contains("Confirm")) {
                     if (hasRequiredMaterials(menu, CONFIRM_SLOT)) {
-                        state = ForgeState.CLICKING_CONFIRM;
+                        transitionState(ForgeState.CLICKING_CONFIRM, now);
                     } else {
                         ItemUtils.sendChat("§c[AutoForge] Not enough materials! Stopping.");
                         stopForging();
@@ -177,13 +215,13 @@ public class AutoForge {
                         }
                         return;
                     }
-                    lastActionTime = now;
                 }
             }
             case CLICKING_CONFIRM -> {
-                ItemUtils.clickSlot(client, menu, CONFIRM_SLOT);
-                state = ForgeState.WAITING_FORGE_RETURN;
-                lastActionTime = now;
+                if (guiName.contains("Confirm") && hasRequiredMaterials(menu, CONFIRM_SLOT)
+                        && clickOncePerContainer(client, menu, CONFIRM_SLOT, now)) {
+                    transitionState(ForgeState.WAITING_FORGE_RETURN, now);
+                }
             }
             case WAITING_FORGE_RETURN -> {
                 if (guiName.equals("The Forge")) {
@@ -192,8 +230,7 @@ public class AutoForge {
                         ItemUtils.sendChat("§a[AutoForge] Completed! Forged " + availableSlots.size() + " Mithril Plates.");
                         stopForging();
                     } else {
-                        state = ForgeState.CLICKING_BOOK;
-                        lastActionTime = now;
+                        transitionState(ForgeState.CLICKING_BOOK, now);
                     }
                 }
             }
@@ -224,8 +261,9 @@ public class AutoForge {
         ItemUtils.sendChat("§e[AutoForge] Starting... Found " + availableSlots.size() + " available slots.");
         forging = true;
         currentSlotIndex = 0;
-        state = ForgeState.CLICKING_BOOK;
-        lastActionTime = System.currentTimeMillis();
+        lastClickedContainerId = -1;
+        lastClickedState = ForgeState.IDLE;
+        transitionState(ForgeState.CLICKING_BOOK, System.currentTimeMillis());
 
         if (startButton != null) {
             startButton.setMessage(Component.literal("§cStop"));
@@ -236,6 +274,9 @@ public class AutoForge {
         forging = false;
         state = ForgeState.IDLE;
         currentSlotIndex = 0;
+        stageEnteredAtMs = 0L;
+        lastClickedContainerId = -1;
+        lastClickedState = ForgeState.IDLE;
 
         if (startButton != null) {
             startButton.setMessage(Component.literal("§aStart Forge"));

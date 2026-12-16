@@ -310,6 +310,7 @@ public class BazaarPriceChecker {
 
         Thread thread = new Thread(() -> {
             HttpURLConnection conn = null;
+            boolean succeeded = false;
             try {
                 conn = (HttpURLConnection) URI.create(BAZAAR_API).toURL().openConnection();
                 conn.setRequestMethod("GET");
@@ -335,6 +336,7 @@ public class BazaarPriceChecker {
                             sellPrices.put(ENCHANTED_DIAMOND_BLOCK, getPrice(products, ENCHANTED_DIAMOND_BLOCK, "sellPrice"));
 
                             lastFetchTime = System.currentTimeMillis();
+                            succeeded = true;
                         } else {
                             statusMessage = "API error";
                         }
@@ -345,6 +347,10 @@ public class BazaarPriceChecker {
             } catch (Exception e) {
                 statusMessage = "Fetch failed";
             } finally {
+                if (!succeeded) {
+                    // Retry after 15 seconds on failure instead of spamming requests every render frame
+                    lastFetchTime = System.currentTimeMillis() - CACHE_DURATION + 15_000L;
+                }
                 if (conn != null) {
                     conn.disconnect();
                 }

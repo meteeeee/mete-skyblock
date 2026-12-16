@@ -93,11 +93,37 @@ public final class StorageOverlayView {
         return searchBox;
     }
 
+    public void setSearchActive(Screen screen, boolean active) {
+        if (searchBox != null) {
+            searchBox.active = active;
+            searchBox.visible = active;
+            if (!active) {
+                searchBox.setFocused(false);
+                if (screen != null && screen.getFocused() == searchBox) {
+                    screen.setFocused(null);
+                }
+            }
+        }
+    }
+
     public static void resetScrollIfConfigured() {
         HoldAttackConfig cfg = HoldAttackClient.getConfig();
         if (cfg != null && !cfg.storageRetainScroll) {
             scrollY = 0.0f;
         }
+    }
+
+    private static int toContainerButton(int mouseButton) {
+        if (mouseButton == InputConstants.MOUSE_BUTTON_LEFT) {
+            return 0;
+        }
+        if (mouseButton == InputConstants.MOUSE_BUTTON_RIGHT) {
+            return 1;
+        }
+        if (mouseButton == InputConstants.MOUSE_BUTTON_MIDDLE) {
+            return 2;
+        }
+        return mouseButton;
     }
 
     public void render(Screen screen, Minecraft client, GuiGraphicsExtractor graphics, int mouseX, int mouseY,
@@ -107,7 +133,10 @@ public final class StorageOverlayView {
         }
         Font font = client.font;
         ensureSearchBox(font);
-        computeLayout(screen.width, screen.height, client.player != null && liveMenu == null, liveMenu != null);
+        String titleText = activePage != null
+                ? ("§bStorage §7• " + activePage.shortBadge())
+                : "§bStorage";
+        computeLayout(font, titleText, screen.width, screen.height, client.player != null && liveMenu == null, liveMenu != null);
 
         // Background dim + outer overview frame
         graphics.fill(0, 0, screen.width, screen.height, 0x7A000000);
@@ -118,9 +147,6 @@ public final class StorageOverlayView {
         graphics.fill(overviewX + 1, overviewY + 1, overviewX + overviewW - 1, overviewY + HEADER_H, 0xFF1A1E2A);
         graphics.fill(overviewX + 1, overviewY + HEADER_H, overviewX + overviewW - 1, overviewY + HEADER_H + 1, 0xFF5865F2);
 
-        String titleText = activePage != null
-                ? ("§bSTORAGE §7• " + activePage.shortBadge())
-                : (isStorageOverview ? "§bSTORAGE §7• §aOverview" : "§bSTORAGE §7• §eCached");
         graphics.text(font, titleText, overviewX + 8, overviewY + 9, 0xFFFFFFFF, true);
 
         drawPill(graphics, font, pillAll, mouseX, mouseY);
@@ -455,10 +481,12 @@ public final class StorageOverlayView {
                     lastClickTimeMs = now;
                     lastClickedLiveSlot = hit.liveMenuSlot();
 
+                    int containerBtn = toContainerButton(button);
+                    boolean isLeftOrRight = (button == InputConstants.MOUSE_BUTTON_LEFT || button == InputConstants.MOUSE_BUTTON_RIGHT);
                     ContainerInput inputType;
                     if (isDouble && button == InputConstants.MOUSE_BUTTON_LEFT && !liveMenu.getCarried().isEmpty()) {
                         inputType = ContainerInput.PICKUP_ALL;
-                    } else if (event.hasShiftDown() && (button == 0 || button == 1)) {
+                    } else if (event.hasShiftDown() && isLeftOrRight) {
                         inputType = ContainerInput.QUICK_MOVE;
                     } else if (button == InputConstants.MOUSE_BUTTON_MIDDLE) {
                         inputType = ContainerInput.CLONE;
@@ -466,7 +494,7 @@ public final class StorageOverlayView {
                         inputType = ContainerInput.PICKUP;
                     }
                     client.gameMode.handleContainerInput(
-                            liveMenu.containerId, hit.liveMenuSlot(), button, inputType, client.player
+                            liveMenu.containerId, hit.liveMenuSlot(), containerBtn, inputType, client.player
                     );
                     return true;
                 }
@@ -497,8 +525,10 @@ public final class StorageOverlayView {
         boolean insidePlayer = mx >= playerX && mx < playerX + PLAYER_W && my >= playerY && my < playerY + PLAYER_H;
         if (!insideOverview && !insidePlayer && liveMenu != null && !liveMenu.getCarried().isEmpty()
                 && client != null && client.gameMode != null && client.player != null
-                && (button == 0 || button == 1)) {
-            client.gameMode.handleContainerInput(liveMenu.containerId, -999, button, ContainerInput.PICKUP, client.player);
+                && (button == InputConstants.MOUSE_BUTTON_LEFT || button == InputConstants.MOUSE_BUTTON_RIGHT)) {
+            client.gameMode.handleContainerInput(
+                    liveMenu.containerId, -999, toContainerButton(button), ContainerInput.PICKUP, client.player
+            );
             return true;
         }
 
@@ -587,14 +617,17 @@ public final class StorageOverlayView {
         return false;
     }
 
-    private void computeLayout(int screenW, int screenH, boolean showOpenStorageBtn, boolean liveMode) {
+    private void computeLayout(Font font, String titleText, int screenW, int screenH,
+                               boolean showOpenStorageBtn, boolean liveMode) {
         HoldAttackConfig cfg = HoldAttackClient.getConfig();
         int desiredCols = (cfg != null) ? cfg.storageOverlayColumns : 3;
         int maxFitCols = Math.max(1, (screenW - 34) / (PAGE_CARD_W + CARD_GAP));
         cols = Math.max(1, Math.min(desiredCols, maxFitCols));
 
+        int titleW = font.width(titleText);
+        int minHeaderInnerW = titleW + 8 + 104 + 64 + 60;
         int gridInnerW = cols * PAGE_CARD_W + (cols - 1) * CARD_GAP;
-        int panelInnerW = Math.max(gridInnerW, 356);
+        int panelInnerW = Math.max(gridInnerW, Math.max(356, minHeaderInnerW));
         overviewW = 8 + panelInnerW + 6 + SCROLLBAR_W + 6;
         int gapToPlayer = 4;
         overviewH = Math.max(116, screenH - 18 - PLAYER_H - gapToPlayer);
@@ -614,8 +647,8 @@ public final class StorageOverlayView {
         playerX = (screenW - PLAYER_W) / 2;
         playerY = overviewY + overviewH + gapToPlayer;
 
-        // Place header controls cleanly without overlap
-        int leftX = overviewX + 68;
+        // Place header controls cleanly without overlap using measured title width
+        int leftX = overviewX + 8 + titleW + 8;
         int pillY = overviewY + 5;
         pillAll = new PillButton(leftX, pillY, 24, 16, "All",
                 tabFilter == 0 ? 0xFF33426B : 0xFF202534, tabFilter == 0 ? 0xFF5865F2 : 0xFF32384D, 0xFFFFFFFF);
@@ -851,6 +884,9 @@ public final class StorageOverlayView {
                 }
                 break;
             }
+        }
+        while (!sb.isEmpty() && sb.charAt(sb.length() - 1) == '§') {
+            sb.deleteCharAt(sb.length() - 1);
         }
         return sb + ell;
     }

@@ -145,7 +145,7 @@ public class DojoScreen extends Screen {
                 val -> config.dojoMasteryPingMs = (int) Math.round(val)));
 
         this.addRenderableWidget(new ValueSlider(x + halfW + 4, y, w - halfW - 4, 20, 0.0, 10.0, 0.25, config.dojoControlLeadTicks,
-                val -> String.format(Locale.ROOT, "Lead: %.1ft (%.0fms)", val, val * 50.0),
+                val -> val <= 0.05 ? "Lead: Auto (Ping)" : String.format(Locale.ROOT, "Lead: %.2ft (%.0fms)", val, val * 50.0),
                 val -> config.dojoControlLeadTicks = val));
         y += step;
 

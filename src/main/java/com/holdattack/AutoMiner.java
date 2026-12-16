@@ -1,5 +1,6 @@
 package com.holdattack;
 
+import com.holdattack.dojo.AutoDojo;
 import com.holdattack.mixin.MinecraftAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ChatScreen;
@@ -63,8 +64,7 @@ public final class AutoMiner {
     private static boolean movementFixEnabled = true;
     private static boolean preventUnfocusPause = false;
 
-    private static double yawRemainder = 0.0;
-    private static double pitchRemainder = 0.0;
+    private static final RotationUtil.GcdState GCD_STATE = new RotationUtil.GcdState();
 
     private AutoMiner() {
     }
@@ -181,8 +181,7 @@ public final class AutoMiner {
         returningToCamera = false;
         preventUnfocusPause = false;
         minerActiveThisTick = false;
-        yawRemainder = 0.0;
-        pitchRemainder = 0.0;
+        GCD_STATE.reset();
         clearCurrentTarget();
     }
 
@@ -233,8 +232,7 @@ public final class AutoMiner {
         returningToCamera = false;
         preventUnfocusPause = false;
         minerActiveThisTick = false;
-        yawRemainder = 0.0;
-        pitchRemainder = 0.0;
+        GCD_STATE.reset();
         clearCurrentTarget();
     }
 
@@ -242,13 +240,6 @@ public final class AutoMiner {
         return client == null || client.player == null || client.level == null
                 || client.gameMode == null
                 || isBlockingScreen(client, cfg) || client.gui.overlay() != null;
-    }
-
-    public static String getHudStatus(HoldAttackConfig cfg) {
-        if (cfg == null || !cfg.minerEnabled || !cfg.minerHud || MinerFailsafe.isActive()) {
-            return null;
-        }
-        return "§bAuto-Miner §7• " + getShortDetail(cfg);
     }
 
     public static String getShortDetail(HoldAttackConfig cfg) {
@@ -271,7 +262,8 @@ public final class AutoMiner {
             }
         }
 
-        if (cfg == null || !cfg.minerEnabled || client.player.isUsingItem() || MinerFailsafe.isActive()) {
+        if (cfg == null || !cfg.minerEnabled || client.player.isUsingItem()
+                || MinerFailsafe.isActive() || AutoDojo.isActive() || AutoDojo.isFreeLookActive()) {
             softStop(client);
             return;
         }
@@ -523,7 +515,7 @@ public final class AutoMiner {
             return;
         }
 
-        if (MinerFailsafe.isActive()) {
+        if (MinerFailsafe.isActive() || AutoDojo.isActive() || AutoDojo.isFreeLookActive()) {
             return;
         }
 
@@ -542,7 +534,7 @@ public final class AutoMiner {
             float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
             float targetPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
 
-            applySmoothRotationWithGcd(client, player, targetYaw, targetPitch, cfg.minerAimSpeed, dt, false);
+            RotationUtil.applySmoothRotationWithGcd(client, player, targetYaw, targetPitch, cfg.minerAimSpeed, dt, true, GCD_STATE);
 
             if (freeLookActive) {
                 player.yBob = player.yBobO = player.getYRot();
@@ -603,8 +595,7 @@ public final class AutoMiner {
                 player.setXRot(freeLookPitch);
                 freeLookActive = false;
                 returningToCamera = false;
-                yawRemainder = 0.0;
-                pitchRemainder = 0.0;
+                GCD_STATE.reset();
             }
         }
     }
@@ -619,64 +610,11 @@ public final class AutoMiner {
 
         double maxReturnSpeed = Math.min(cfgAimSpeed, 210.0);
         double easedSpeed = Math.max(55.0, Math.min(maxReturnSpeed, distDeg * 6.0));
-        applySmoothRotationWithGcd(client, player, freeLookYaw, freeLookPitch, easedSpeed, dt, true);
+        RotationUtil.applySmoothRotationWithGcd(client, player, freeLookYaw, freeLookPitch, easedSpeed, dt, false, GCD_STATE);
 
         float remYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
         float remPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();
         return Math.hypot(remYaw, remPitch) <= RETURN_ALIGN_EPSILON_DEG;
-    }
-
-    private static void applySmoothRotationWithGcd(
-            Minecraft client,
-            LocalPlayer player,
-            float targetYaw,
-            float targetPitch,
-            double speedDegPerSec,
-            float dt,
-            boolean neverInstant
-    ) {
-        float dYaw = Mth.wrapDegrees(targetYaw - player.getYRot());
-        float dPitch = Mth.clamp(targetPitch, -90.0f, 90.0f) - player.getXRot();
-        double distDeg = Math.hypot(dYaw, dPitch);
-        if (distDeg < 1e-4) {
-            yawRemainder = 0.0;
-            pitchRemainder = 0.0;
-            return;
-        }
-
-        double stepYaw;
-        double stepPitch;
-        double maxStep = speedDegPerSec * dt;
-
-        if (distDeg <= maxStep || (!neverInstant && speedDegPerSec >= 700.0)) {
-            stepYaw = dYaw;
-            stepPitch = dPitch;
-        } else {
-            double scale = maxStep / distDeg;
-            stepYaw = dYaw * scale;
-            stepPitch = dPitch * scale;
-        }
-
-        double sens = client.options.sensitivity().get();
-        double f = sens * 0.6 + 0.2;
-        double gcd = f * f * f * 1.2;
-
-        if (gcd > 1e-6) {
-            double totalYaw = stepYaw + yawRemainder;
-            double totalPitch = stepPitch + pitchRemainder;
-
-            double qYaw = Math.round(totalYaw / gcd) * gcd;
-            double qPitch = Math.round(totalPitch / gcd) * gcd;
-
-            yawRemainder = totalYaw - qYaw;
-            pitchRemainder = totalPitch - qPitch;
-
-            stepYaw = qYaw;
-            stepPitch = qPitch;
-        }
-
-        player.setYRot(player.getYRot() + (float) stepYaw);
-        player.setXRot(Mth.clamp(player.getXRot() + (float) stepPitch, -90.0f, 90.0f));
     }
 
     private static void pruneStuckCooldown(ClientLevel level, long now) {
@@ -706,8 +644,10 @@ public final class AutoMiner {
                 it.remove();
             }
         }
-        if (RECENT_CACHE.size() > cfg.recentCutoff) {
-            RECENT_CACHE.clear();
+        Iterator<Map.Entry<BlockPos, RecentEntry>> evictIt = RECENT_CACHE.entrySet().iterator();
+        while (RECENT_CACHE.size() > cfg.recentCutoff && evictIt.hasNext()) {
+            evictIt.next();
+            evictIt.remove();
         }
     }
 

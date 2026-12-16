@@ -64,11 +64,16 @@ public class HudEditorScreen extends Screen {
 
         StatusHud.HudBounds bounds = StatusHud.renderBox(this.minecraft, graphics, config, true);
         if (bounds != null) {
+            if (!config.hudEnabled) {
+                graphics.fill(bounds.x(), bounds.y(), bounds.x() + bounds.width(), bounds.y() + bounds.height(), 0x77000000);
+            }
             lastBounds = bounds;
-            int outlineColor = dragging ? 0xFF55FF55 : 0xFF5865F2;
+            int outlineColor = dragging ? 0xFF55FF55 : (!config.hudEnabled ? 0xFFAA4444 : 0xFF5865F2);
             graphics.outline(bounds.x() - 2, bounds.y() - 2, bounds.width() + 4, bounds.height() + 4, outlineColor);
 
-            String hint = dragging ? "§aMoving HUD..." : "§b✥ Drag HUD anywhere";
+            String hint = !config.hudEnabled
+                    ? "§c[HUD DISABLED] §7(Click 'HUD: OFF' below to enable)"
+                    : (dragging ? "§aMoving HUD..." : "§b✥ Drag HUD anywhere");
             int hintY = bounds.y() >= 18 ? bounds.y() - 13 : bounds.y() + bounds.height() + 5;
             graphics.text(this.font, hint, bounds.x(), hintY, 0xFFFFFFFF, true);
         }

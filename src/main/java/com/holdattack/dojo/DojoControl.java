@@ -108,8 +108,11 @@ public final class DojoControl {
                 ? 0.0
                 : Math.min(1.0, (System.nanoTime() - lastTickNs) / 50_000_000.0);
 
-        // Use live server ping if slider is at default, or user's manual slider lead ticks + sub-tick interpolation
-        double leadTicks = Math.max(0.5, cfg.dojoControlLeadTicks) + partialTick;
+        // Use live server ping if slider is at 0.0 (Auto), or the user's manual lead ticks + sub-tick interpolation
+        double configuredLead = (cfg.dojoControlLeadTicks <= 0.05)
+                ? (AutoDojo.getLivePingMs(client, 150) / 50.0)
+                : cfg.dojoControlLeadTicks;
+        double leadTicks = configuredLead + partialTick;
         double horizSpeed = Math.hypot(smoothedVel.x, smoothedVel.z);
 
         // Cap effective lookahead so ultra-fast directional swaps don't throw crosshair off target

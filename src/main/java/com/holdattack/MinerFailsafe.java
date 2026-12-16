@@ -45,8 +45,7 @@ public final class MinerFailsafe {
     private static float originYaw = 0.0f;
     private static float originPitch = 0.0f;
     private static int firstTurnSign = 1;
-    private static double yawRemainder = 0.0;
-    private static double pitchRemainder = 0.0;
+    private static final RotationUtil.GcdState GCD_STATE = new RotationUtil.GcdState();
 
     // Alarm chime scheduling (works both for Test Alarm button and real failsafe triggers)
     private static long secondChimeAtMs = 0L;
@@ -245,8 +244,7 @@ public final class MinerFailsafe {
         originYaw = player.getYRot();
         originPitch = player.getXRot();
         firstTurnSign = ThreadLocalRandom.current().nextBoolean() ? 1 : -1;
-        yawRemainder = 0.0;
-        pitchRemainder = 0.0;
+        GCD_STATE.reset();
         repeatAlarmCount = 0;
 
         if (cfg.failsafeAlarm) {
@@ -429,8 +427,7 @@ public final class MinerFailsafe {
         segStartPitch = player.getXRot();
         segTargetYaw = segStartYaw + Mth.wrapDegrees(targetYaw - segStartYaw);
         segTargetPitch = targetPitch;
-        yawRemainder = 0.0;
-        pitchRemainder = 0.0;
+        GCD_STATE.reset();
         enterStage(next, now, durationMs);
     }
 
@@ -449,26 +446,7 @@ public final class MinerFailsafe {
         double dYaw = Mth.wrapDegrees(desiredYaw - player.getYRot());
         double dPitch = desiredPitch - player.getXRot();
 
-        double sens = client.options.sensitivity().get();
-        double f = sens * 0.6 + 0.2;
-        double gcd = f * f * f * 1.2;
-
-        if (gcd > 1e-6) {
-            double totalYaw = dYaw + yawRemainder;
-            double totalPitch = dPitch + pitchRemainder;
-
-            double qYaw = Math.round(totalYaw / gcd) * gcd;
-            double qPitch = Math.round(totalPitch / gcd) * gcd;
-
-            yawRemainder = totalYaw - qYaw;
-            pitchRemainder = totalPitch - qPitch;
-
-            dYaw = qYaw;
-            dPitch = qPitch;
-        }
-
-        player.setYRot(player.getYRot() + (float) dYaw);
-        player.setXRot(Mth.clamp(player.getXRot() + (float) dPitch, -90.0f, 90.0f));
+        RotationUtil.applyGcdDelta(client, player, dYaw, dPitch, GCD_STATE);
         return t >= 1.0;
     }
 
@@ -478,8 +456,7 @@ public final class MinerFailsafe {
         triggerReason = "";
         nextRepeatAlarmMs = 0L;
         repeatAlarmCount = 0;
-        yawRemainder = 0.0;
-        pitchRemainder = 0.0;
+        GCD_STATE.reset();
     }
 
     private static String stageLabel() {

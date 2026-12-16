@@ -5,14 +5,15 @@
   "client": [
     "CameraMixin",
     "ClientLevelMixin",
-    "ContainerScreenMixin",
     "FailsafePacketMixin",
+    "GuiMixin",
     "HudMixin",
     "KeyboardInputMixin",
     "MinecraftAccessor",
     "MinecraftClientMixin",
     "MouseHandlerMixin",
-    "MultiPlayerGameModeAccessor"
+    "MultiPlayerGameModeAccessor",
+    "StorageContainerScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

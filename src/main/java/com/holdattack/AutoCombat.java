@@ -34,9 +34,7 @@ public final class AutoCombat {
     private static long lastFrameNs = 0L;
     private static long nextAttackMs = 0L;
 
-    // Sub-GCD remainder accumulators so high-FPS monitors never stall smooth turns
-    private static double yawRemainder = 0.0;
-    private static double pitchRemainder = 0.0;
+    private static final RotationUtil.GcdState GCD_STATE = new RotationUtil.GcdState();
 
     private AutoCombat() {
     }
@@ -98,13 +96,6 @@ public final class AutoCombat {
      * Soft stop: clears combat lock and rotates head back to the FreeLook camera
      * at the configured combatReturnSpeed.
      */
-    public static String getHudStatus(HoldAttackConfig cfg) {
-        if (cfg == null || !cfg.combatEnabled || !cfg.combatHud || !combatActiveThisTick) {
-            return null;
-        }
-        return "§dAuto-Combat §7• " + getShortDetail(cfg);
-    }
-
     public static String getShortDetail(HoldAttackConfig cfg) {
         if (currentTarget != null && !currentTargetLabel.isEmpty()) {
             String name = currentTargetLabel.length() > 18
@@ -145,8 +136,7 @@ public final class AutoCombat {
         currentAimPoint = null;
         combatActiveThisTick = false;
         nextAttackMs = 0L;
-        yawRemainder = 0.0;
-        pitchRemainder = 0.0;
+        GCD_STATE.reset();
     }
 
     private static boolean isWorldUnavailable(Minecraft client) {
@@ -307,7 +297,7 @@ public final class AutoCombat {
             float desiredYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
             float desiredPitch = (float) Math.toDegrees(-Math.atan2(dy, horiz));
 
-            applySmoothRotationWithGcd(client, player, desiredYaw, desiredPitch, cfg.combatAimSpeed, dt, false);
+            RotationUtil.applySmoothRotationWithGcd(client, player, desiredYaw, desiredPitch, cfg.combatAimSpeed, dt, true, GCD_STATE);
 
             if (freeLookActive) {
                 player.yBob = player.yBobO = player.getYRot();
@@ -340,8 +330,7 @@ public final class AutoCombat {
                 player.setXRot(freeLookPitch);
                 freeLookActive = false;
                 returningToCamera = false;
-                yawRemainder = 0.0;
-                pitchRemainder = 0.0;
+                GCD_STATE.reset();
             }
         }
     }
@@ -363,7 +352,7 @@ public final class AutoCombat {
         double effectiveSpeed = (distDeg < 15.0)
                 ? Math.max(returnSpeed * 0.45, returnSpeed * (distDeg / 15.0))
                 : returnSpeed;
-        applySmoothRotationWithGcd(client, player, freeLookYaw, freeLookPitch, effectiveSpeed, dt, true);
+        RotationUtil.applySmoothRotationWithGcd(client, player, freeLookYaw, freeLookPitch, effectiveSpeed, dt, false, GCD_STATE);
 
         float remYaw = Mth.wrapDegrees(freeLookYaw - player.getYRot());
         float remPitch = Mth.clamp(freeLookPitch, -90.0f, 90.0f) - player.getXRot();
@@ -386,60 +375,6 @@ public final class AutoCombat {
         double jitter = ThreadLocalRandom.current().nextDouble(0.85, 1.15);
         long delayMs = Math.max(45L, Math.round(1000.0 / (baseCps * jitter)));
         nextAttackMs = now + delayMs;
-    }
-
-    private static void applySmoothRotationWithGcd(
-            Minecraft client,
-            LocalPlayer player,
-            float targetYaw,
-            float targetPitch,
-            double speedDegPerSec,
-            float dt,
-            boolean neverInstant
-    ) {
-        float dYaw = Mth.wrapDegrees(targetYaw - player.getYRot());
-        float dPitch = Mth.clamp(targetPitch, -90.0f, 90.0f) - player.getXRot();
-        double distDeg = Math.hypot(dYaw, dPitch);
-        if (distDeg < 1e-4) {
-            yawRemainder = 0.0;
-            pitchRemainder = 0.0;
-            return;
-        }
-
-        double stepYaw;
-        double stepPitch;
-        double maxStep = speedDegPerSec * dt;
-
-        if (distDeg <= maxStep || (!neverInstant && speedDegPerSec >= 700.0)) {
-            stepYaw = dYaw;
-            stepPitch = dPitch;
-        } else {
-            double scale = maxStep / distDeg;
-            stepYaw = dYaw * scale;
-            stepPitch = dPitch * scale;
-        }
-
-        // Quantize to vanilla mouse-sensitivity GCD so rotations match genuine mouse counts
-        double sens = client.options.sensitivity().get();
-        double f = sens * 0.6 + 0.2;
-        double gcd = f * f * f * 1.2;
-
-        if (gcd > 1e-6) {
-            double totalYaw = stepYaw + yawRemainder;
-            double totalPitch = stepPitch + pitchRemainder;
-
-            double qYaw = Math.round(totalYaw / gcd) * gcd;
-            double qPitch = Math.round(totalPitch / gcd) * gcd;
-
-            yawRemainder = totalYaw - qYaw;
-            pitchRemainder = totalPitch - qPitch;
-
-            stepYaw = qYaw;
-            stepPitch = qPitch;
-        }
-
-        player.setYRot(player.getYRot() + (float) stepYaw);
-        player.setXRot(Mth.clamp(player.getXRot() + (float) stepPitch, -90.0f, 90.0f));
     }
 
     private static Vec3 computeAimPoint(Vec3 eyePos, AABB box) {
