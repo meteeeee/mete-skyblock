@@ -3,6 +3,7 @@ package com.holdattack;
 import com.holdattack.dojo.AutoDojo;
 import com.holdattack.dojo.DojoDiscipline;
 import com.holdattack.mixin.MinecraftAccessor;
+import com.holdattack.storage.StorageManager;
 import com.metes.autoexperiments.config.Config;
 import com.metes.autoexperiments.config.KeybindHandler;
 import com.metes.autoexperiments.features.autoexperiments.AutoChromanotron;
@@ -17,7 +18,6 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.HitResult;
@@ -78,11 +78,11 @@ public class HoldAttackClient implements ClientModInitializer {
                 } else if (MinerFailsafe.isActive()) {
                     MinerFailsafe.dismissByUser(client);
                 }
-                if (client.player != null) {
-                    client.player.sendOverlayMessage(
-                            Component.literal("Auto-Miner: " + (config.minerEnabled ? "§aON" : "§cOFF"))
-                    );
-                }
+                StatusHud.pushToast(
+                        "§fAuto-Miner: " + (config.minerEnabled ? "§aON" : "§cOFF"),
+                        config.minerEnabled ? 0xFF55FF55 : 0xFFFF5555,
+                        2200L
+                );
             }
 
             while (combatToggleKey.consumeClick()) {
@@ -91,17 +91,18 @@ public class HoldAttackClient implements ClientModInitializer {
                 if (!config.combatEnabled) {
                     AutoCombat.softStop(client);
                 }
-                if (client.player != null) {
-                    client.player.sendOverlayMessage(
-                            Component.literal("Auto-Combat: " + (config.combatEnabled ? "§aON" : "§cOFF"))
-                    );
-                }
+                StatusHud.pushToast(
+                        "§fAuto-Combat: " + (config.combatEnabled ? "§aON" : "§cOFF"),
+                        config.combatEnabled ? 0xFF55FF55 : 0xFFFF5555,
+                        2200L
+                );
             }
 
             MinerFailsafe.onTick(client, config);
             AutoMiner.onTick(client, config);
             AutoDojo.onTick(client, config);
             AutoCombat.onTick(client, config);
+            StorageManager.onTick(client, config);
             KeybindHandler.INSTANCE.onTick(client);
             AutoSequencer.INSTANCE.onTick(client);
             AutoChromanotron.INSTANCE.onTick(client);

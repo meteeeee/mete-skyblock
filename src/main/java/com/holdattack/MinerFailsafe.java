@@ -156,7 +156,8 @@ public final class MinerFailsafe {
             cfg.save();
             AutoMiner.emergencyStop(client);
             if (client != null && client.player != null) {
-                client.player.sendOverlayMessage(Component.literal("§eAuto-Miner paused §7(" + reason + ")"));
+                StatusHud.pushToast("§eAuto-Miner paused §7(" + reason + ")", 0xFFFFAA00, 3500L);
+                client.player.sendSystemMessage(Component.literal("§8[§bMete§8] §eAuto-Miner paused §7(" + reason + ")"));
             }
         }
         if (stage != Stage.IDLE) {
@@ -195,7 +196,8 @@ public final class MinerFailsafe {
             String msg = wasTest
                     ? "§aFailsafe test cancelled §7• Manual control restored"
                     : "§aFailsafe dismissed §7• Auto-Miner remains §cOFF";
-            client.player.sendOverlayMessage(Component.literal(msg));
+            StatusHud.pushToast(msg, 0xFF55FF55, 3000L);
+            client.player.sendSystemMessage(Component.literal("§8[§bMete§8] " + msg));
         }
     }
 

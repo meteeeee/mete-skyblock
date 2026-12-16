@@ -2,6 +2,7 @@ package com.holdattack;
 
 import com.holdattack.dojo.AutoDojo;
 import com.holdattack.dojo.DojoScreen;
+import com.holdattack.storage.StorageOverviewScreen;
 import com.metes.autoexperiments.config.Config;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -452,22 +453,22 @@ public class HoldAttackScreen extends Screen {
     }
 
     private void buildSkyBlockTab(int x, int w, int y, int step) {
+        int halfW = (w - 4) / 2;
         this.addRenderableWidget(Button.builder(
-                toggleText("Auto Experiments", Config.INSTANCE.getAutoExperiments()),
+                toggleText("Experiments", Config.INSTANCE.getAutoExperiments()),
                 btn -> {
                     Config.INSTANCE.toggleAutoExperiments();
-                    btn.setMessage(toggleText("Auto Experiments", Config.INSTANCE.getAutoExperiments()));
+                    btn.setMessage(toggleText("Experiments", Config.INSTANCE.getAutoExperiments()));
                 }
-        ).bounds(x, y, w, 20).build());
-        y += step;
+        ).bounds(x, y, halfW, 20).build());
 
         this.addRenderableWidget(Button.builder(
-                toggleText("Auto Close Exp", Config.INSTANCE.getAutoCloseExperiments()),
+                toggleText("Close Exp", Config.INSTANCE.getAutoCloseExperiments()),
                 btn -> {
                     Config.INSTANCE.setAutoCloseExperiments(!Config.INSTANCE.getAutoCloseExperiments());
-                    btn.setMessage(toggleText("Auto Close Exp", Config.INSTANCE.getAutoCloseExperiments()));
+                    btn.setMessage(toggleText("Close Exp", Config.INSTANCE.getAutoCloseExperiments()));
                 }
-        ).bounds(x, y, w, 20).build());
+        ).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
         y += step;
 
         this.addRenderableWidget(new ValueSlider(
@@ -504,7 +505,6 @@ public class HoldAttackScreen extends Screen {
         ).bounds(x, y, w, 20).build());
         y += step;
 
-        int halfW = (w - 4) / 2;
         this.addRenderableWidget(Button.builder(toggleText("Auto Dojo", config.dojoEnabled), btn -> {
             config.dojoEnabled = !config.dojoEnabled;
             if (!config.dojoEnabled && this.minecraft != null) {
@@ -519,6 +519,22 @@ public class HoldAttackScreen extends Screen {
                 btn -> {
                     if (this.minecraft != null) {
                         this.minecraft.gui.setScreen(new DojoScreen(this, config));
+                    }
+                }
+        ).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());
+        y += step;
+
+        this.addRenderableWidget(Button.builder(toggleText("Storage UI", config.storageOverlayEnabled), btn -> {
+            config.storageOverlayEnabled = !config.storageOverlayEnabled;
+            btn.setMessage(toggleText("Storage UI", config.storageOverlayEnabled));
+            config.save();
+        }).bounds(x, y, halfW, 20).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("§eView Storage ->"),
+                btn -> {
+                    if (this.minecraft != null) {
+                        this.minecraft.gui.setScreen(new StorageOverviewScreen(this, false));
                     }
                 }
         ).bounds(x + halfW + 4, y, w - halfW - 4, 20).build());

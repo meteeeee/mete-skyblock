@@ -2,12 +2,14 @@ package com.holdattack.mixin;
 
 import com.holdattack.MinerFailsafe;
 import com.holdattack.dojo.AutoDojo;
+import com.holdattack.storage.StorageManager;
 import com.metes.autoexperiments.features.shop.AutoSell;
 import com.metes.autoexperiments.util.ItemUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerRotationPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
@@ -137,6 +139,23 @@ public class FailsafePacketMixin {
             return;
         }
         packet.runUpdates(AutoDojo::onBlockUpdate);
+    }
+
+    @Inject(method = "sendCommand", at = @At("HEAD"), cancellable = true)
+    private void holdattack$onSendCommand(String command, CallbackInfo ci) {
+        Minecraft client = Minecraft.getInstance();
+        if (StorageManager.interceptOutgoingCommand(client, command)) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "handleContainerClose", at = @At("TAIL"))
+    private void holdattack$onContainerClose(ClientboundContainerClosePacket packet, CallbackInfo ci) {
+        Minecraft client = Minecraft.getInstance();
+        if (!client.isSameThread()) {
+            return;
+        }
+        StorageManager.onContainerClosedPacket(client);
     }
 
     @Inject(method = "handleSystemChat", at = @At("HEAD"))

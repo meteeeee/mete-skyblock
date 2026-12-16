@@ -2,17 +2,15 @@ package com.holdattack;
 
 import com.holdattack.dojo.AutoDojo;
 import com.metes.autoexperiments.config.Config;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.resources.Identifier;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Renders an adjustable module status list on screen via Fabric's HudElementRegistry
+ * Renders an adjustable module status list on screen via HudMixin
  * without overwriting Hypixel SkyBlock's action bar.
  */
 public final class StatusHud {
@@ -22,18 +20,27 @@ public final class StatusHud {
     public record HudBounds(int x, int y, int width, int height) {
     }
 
-    private static final Identifier HUD_ID = Identifier.fromNamespaceAndPath("holdattack", "status_hud");
-    private static boolean registered = false;
+    private static String toastText = null;
+    private static int toastColor = 0xFF5865F2;
+    private static long toastUntilMs = 0L;
 
     private StatusHud() {
     }
 
     public static void register() {
-        if (registered) {
+        // Rendered via HudMixin#holdattack$renderStatusHud directly on Hud#extractRenderState TAIL.
+    }
+
+    /**
+     * Shows a temporary notification banner inside StatusHud without touching the vanilla action bar.
+     */
+    public static void pushToast(String text, int accentColor, long durationMs) {
+        if (text == null || text.isBlank()) {
             return;
         }
-        registered = true;
-        HudElementRegistry.addLast(HUD_ID, (graphics, deltaTracker) -> render(Minecraft.getInstance(), graphics));
+        toastText = text;
+        toastColor = accentColor;
+        toastUntilMs = System.currentTimeMillis() + Math.max(500L, durationMs);
     }
 
     public static void render(Minecraft client, GuiGraphicsExtractor graphics) {
@@ -50,6 +57,7 @@ public final class StatusHud {
         if (cfg == null || !cfg.hudEnabled) {
             return;
         }
+        graphics.nextStratum();
         renderBox(client, graphics, cfg, false);
     }
 
@@ -104,6 +112,10 @@ public final class StatusHud {
         String failsafe = MinerFailsafe.getHudStatus();
         if (failsafe != null) {
             lines.add(new HudLine(failsafe, 0xFFFF5555));
+        }
+
+        if (toastText != null && System.currentTimeMillis() < toastUntilMs) {
+            lines.add(new HudLine(toastText, toastColor));
         }
 
         if (cfg.enabled) {

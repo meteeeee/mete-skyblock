@@ -114,6 +114,11 @@ public class HoldAttackConfig {
     public double hudXFrac = 0.012;
     public double hudYFrac = 0.28;
 
+    // Storage Overview (/bp, /ec, /storage) settings
+    public boolean storageOverlayEnabled = true;
+    public int storageOverlayColumns = 3;
+    public boolean storageRetainScroll = true;
+
     private transient Set<Block> customBlockCache = new HashSet<>();
 
     public static HoldAttackConfig load() {
@@ -198,6 +203,10 @@ public class HoldAttackConfig {
 
         hudXFrac = Math.max(0.0, Math.min(1.0, Double.isNaN(hudXFrac) ? 0.012 : hudXFrac));
         hudYFrac = Math.max(0.0, Math.min(1.0, Double.isNaN(hudYFrac) ? 0.28 : hudYFrac));
+
+        if (storageOverlayColumns < 2 || storageOverlayColumns > 4) {
+            storageOverlayColumns = 3;
+        }
 
         if (customBlocks == null) {
             customBlocks = new ArrayList<>();

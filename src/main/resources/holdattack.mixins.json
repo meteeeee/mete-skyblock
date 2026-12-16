@@ -5,7 +5,9 @@
   "client": [
     "CameraMixin",
     "ClientLevelMixin",
+    "ContainerScreenMixin",
     "FailsafePacketMixin",
+    "HudMixin",
     "KeyboardInputMixin",
     "MinecraftAccessor",
     "MinecraftClientMixin",
